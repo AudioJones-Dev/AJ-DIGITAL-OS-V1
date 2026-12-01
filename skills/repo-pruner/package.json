@@ -28,13 +28,13 @@
     "parityCertified": true
   },
   "dependencies": {
-    "@typescript-eslint/parser": "8.65.0",
-    "eslint": "10.8.0",
-    "eslint-plugin-sonarjs": "4.2.0",
+    "@typescript-eslint/parser": "8.74.0",
+    "eslint": "10.16.0",
+    "eslint-plugin-sonarjs": "4.2.3",
     "jscpd": "5.0.14",
     "knip": "6.31.0",
     "madge": "8.0.0",
-    "minimatch": "10.2.6",
+    "minimatch": "11.0.10",
     "typescript": "5.9.3",
     "yaml": "2.9.0"
   }
