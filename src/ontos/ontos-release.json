@@ -1,0 +1,12 @@
+{
+  "repository": "AudioJones-Dev/ontos",
+  "release_tag": "v0.2.0",
+  "bundle": "ontos-contracts-v0.2.0.zip",
+  "bundle_sha256": "2ddbabf2bfb6b4ac842c5eb3d6c6c172e25483f5f9d44c32263abdb8e6134070",
+  "pinned_contracts": [
+    "ontos.consumer-manifest",
+    "ontos.organization",
+    "ontos.external-mapping",
+    "ontos.event-envelope"
+  ]
+}
