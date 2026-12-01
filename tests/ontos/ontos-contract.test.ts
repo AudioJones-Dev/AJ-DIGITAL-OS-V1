@@ -66,6 +66,28 @@ describe("ONTOS v0.2.0 TypeScript Consumer Pilot (AJ-DIGITAL-OS-V1)", () => {
       tenantId: "018f0000-0000-7000-8000-000000000011",
     });
     expect(otherTenant.id).not.toBe(first.id);
+
+    const withUndefinedOptional = {
+      ...baseParams,
+      organization: {
+        ...sampleOrganization(),
+        legal_name: undefined,
+        provenance: {
+          source_system: "aj-digital-os",
+          actor_id: "018f0000-0000-7000-8000-000000000020",
+          recorded_at: "2026-12-01T20:00:00Z",
+          evidence_ref: undefined,
+        },
+      },
+    };
+    const beforeRoundtrip = adaptOrganizationToOntosEvent(withUndefinedOptional);
+    const afterRoundtrip = adaptOrganizationToOntosEvent(
+      JSON.parse(JSON.stringify(withUndefinedOptional)) as typeof withUndefinedOptional,
+    );
+    expect(beforeRoundtrip.id).toBe(afterRoundtrip.id);
+    expect(beforeRoundtrip.data["organization_fingerprint"]).toBe(
+      afterRoundtrip.data["organization_fingerprint"],
+    );
   });
 
   it("rejects undocumented extra fields and invalid UUIDs", () => {
