@@ -302,6 +302,16 @@ export function normalizeLead(raw: Record<string, unknown>): NormalizedLead {
 
 // ── Offer ─────────────────────────────────────────────────────────────────
 
+const OFFER_LIFECYCLE_FIELDS = [
+  "discountPercent", "discount_percent", "environment",
+  "approvalRequired", "approval_required", "approval",
+] as const;
+
+/** These fields belong to the Offer Engine, not generic entity imports. */
+export function hasOfferLifecycleFields(value: object): boolean {
+  return OFFER_LIFECYCLE_FIELDS.some((field) => Object.hasOwn(value, field));
+}
+
 const OFFER_FIELD_MAP: FieldMap = {
   entityId: ["entityId"],
   tenantId: ["tenantId", "tenant_id"],
@@ -323,7 +333,14 @@ const OFFER_FIELD_MAP: FieldMap = {
 };
 
 export function normalizeOffer(raw: Record<string, unknown>): NormalizedOffer {
+  if (hasOfferLifecycleFields(raw)) {
+    throw new Error("Offer lifecycle fields must be managed through the Offer Engine; generic normalization cannot import them.");
+  }
   const mapped = mapFields(raw, OFFER_FIELD_MAP);
+  const entityId = asString(mapped["entityId"]);
+  if (entityId !== undefined && (entityId.length === 0 || entityId !== entityId.trim())) {
+    throw new Error("normalizeOffer: entityId must not be empty or padded with whitespace.");
+  }
   requireFields(mapped, ["title", "price"], "normalizeOffer");
   const price = coerceNumber(mapped["price"]);
   if (price === undefined || price <= 0) {
@@ -333,7 +350,7 @@ export function normalizeOffer(raw: Record<string, unknown>): NormalizedOffer {
   const now = nowIso();
   return withTimestamps(
     {
-      entityId: asString(mapped["entityId"]) ?? newEntityId("offer"),
+      entityId: entityId ?? newEntityId("offer"),
       title: asString(mapped["title"])!,
       type: coerceEnum<OfferType>(mapped["type"], OFFER_TYPES, "consulting"),
       tier: coerceEnum<OfferTier>(mapped["tier"], OFFER_TIERS, "custom"),

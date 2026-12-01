@@ -349,13 +349,25 @@ export class HelpCommand {
       },
       {
         name: "offer-create",
-        description: "Create a service offer through the Offer Engine with MAP scoring and governance checks.",
+          description: "Create an offer; --discountPercent 0..100 is the requested percentage, not a second price calculation. Approval scope: --tenantId and --environment local|dev|staging|production.",
         category: "actions",
         examples: [
           "offer-create --title 'Strategy Audit' --type audit --price 1500 --currency USD --deliverables 'report,recs' --createdBy ops",
-          "offer-create --title 'Retainer' --type retainer --price 4000 --currency USD --deliverables 'strategy,reporting' --createdBy ops --json",
+            "offer-create --title 'Retainer' --type retainer --price 4000 --currency USD --deliverables 'strategy,reporting' --timeline '4 weeks' --discountPercent 20 --tenantId demo --environment local --createdBy ops --json",
         ],
       },
+        {
+          name: "offer-inspect",
+          description: "Reload the authoritative offer approval and persist its current status; canProceed reports approval satisfaction only.",
+          category: "actions",
+          examples: ["offer-inspect --offerId offer-id --tenantId demo --environment local --json"],
+        },
+        {
+          name: "offer-approval",
+          description: "Local operator approval workflow: request, approve, deny or cancel. Requires --offerId, --actorId and the original tenant/environment scope.",
+          category: "actions",
+          examples: ["offer-approval --offerId offer-id --decision approve --actorId operator --tenantId demo --environment local --json"],
+        },
       {
         name: "diagnose",
         description: "Run a business diagnosis across the retrieval and decision layers to surface constraints and ranked recommendations.",

@@ -15,6 +15,7 @@ import type {
 } from "../../governance/governance-types.js";
 import { normalizeOffer } from "../../normalization/normalizer.js";
 import { saveEntity } from "../../normalization/normalization-store.js";
+import { decideOfferApproval, type OfferApprovalDependencies } from "./offer-approval.js";
 
 import type {
   CreateOfferInput,
@@ -60,6 +61,7 @@ function buildGovernanceOffer(input: CreateOfferInput): OfferInput {
   };
   if (input.guarantees !== undefined) offer.guarantees = input.guarantees;
   if (input.timeline !== undefined) offer.timeline = input.timeline;
+  if (input.discountPercent !== undefined) offer.discountPercent = input.discountPercent;
   return offer;
 }
 
@@ -81,7 +83,7 @@ function buildDecisionInput(input: CreateOfferInput): DecisionInput {
     actionableScore: input.actionableScore ?? 2,
     profitableScore: input.profitableScore ?? 2,
     createdBy: input.createdBy,
-    environment: "local",
+    environment: input.environment ?? "local",
   };
   if (input.tenantId !== undefined) dec.tenantId = input.tenantId;
   return dec;
@@ -89,6 +91,7 @@ function buildDecisionInput(input: CreateOfferInput): DecisionInput {
 
 export async function createOffer(
   input: CreateOfferInput,
+  deps: OfferApprovalDependencies = {},
 ): Promise<OfferEngineResult> {
   if (!input.title || !input.type || !input.createdBy) {
     return {
@@ -97,12 +100,23 @@ export async function createOffer(
       error: "title, type, and createdBy are required",
     };
   }
-  if (typeof input.price !== "number" || input.price <= 0) {
+  if (typeof input.price !== "number" || !Number.isFinite(input.price) || input.price <= 0) {
     return {
       ok: false,
       governanceStatus: "error",
       error: "price must be a positive number",
     };
+  }
+  if (input.discountPercent !== undefined
+    && (!Number.isFinite(input.discountPercent) || input.discountPercent < 0 || input.discountPercent > 100)) {
+    return { ok: false, governanceStatus: "error", error: "discountPercent must be a finite number between 0 and 100." };
+  }
+  if (input.environment !== undefined && !["local", "dev", "staging", "production"].includes(input.environment)) {
+    return { ok: false, governanceStatus: "error", error: "Invalid offer environment." };
+  }
+  if ((input.tenantId !== undefined && !input.tenantId.trim())
+    || (input.environment !== undefined && input.environment !== "local" && !input.tenantId?.trim())) {
+    return { ok: false, governanceStatus: "error", error: "Non-local offers require an explicit non-empty tenantId." };
   }
 
   try {
@@ -143,7 +157,24 @@ export async function createOffer(
       governanceStatus: governance.requiresApproval ? "pending" : "approved",
     });
 
-    const saved = saveEntity("offer", normalized);
+    let saved = (deps.saveOffer ?? ((offer) => saveEntity("offer", offer)))({
+      ...normalized,
+      discountPercent: input.discountPercent ?? 0,
+      environment: input.environment ?? "local",
+      approvalRequired: governance.requiresApproval,
+    });
+    if (governance.requiresApproval) {
+      const request = await decideOfferApproval({
+        offerId: saved.entityId, decision: "request", actorId: input.createdBy,
+        environment: saved.environment ?? "local",
+        ...(saved.tenantId !== undefined ? { tenantId: saved.tenantId } : {}),
+      }, deps);
+      if (!request.ok || !request.offer) {
+        return { ok: false, offer: saved, governanceStatus: "error", governance,
+          error: request.error ?? "Offer remains pending; approval request could not be persisted." };
+      }
+      saved = request.offer;
+    }
 
     fireAttribution(
       "offer_engine_created",
@@ -153,6 +184,7 @@ export async function createOffer(
         mapScore: mapEvaluation.mapScore,
         decision: mapEvaluation.decision,
         governanceOutcome: governance.overall,
+        ...(saved.approval?.approvalId ? { approvalId: saved.approval.approvalId } : {}),
       },
       input.tenantId,
     );
@@ -167,6 +199,7 @@ export async function createOffer(
       governanceStatus: governance.overall,
       governance,
       warnings: governance.warnings,
+      ...(saved.approval?.approvalId ? { approvalId: saved.approval.approvalId } : {}),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "offer engine error";

@@ -2154,6 +2154,14 @@ export function startHermesApi(port?: number): void {
           if (typeof body["actionableScore"] === "number") input.actionableScore = body["actionableScore"];
           if (typeof body["profitableScore"] === "number") input.profitableScore = body["profitableScore"];
 
+          if (Object.hasOwn(body, "discountPercent")) {
+            const discountPercent = body["discountPercent"];
+            if (typeof discountPercent !== "number" || !Number.isFinite(discountPercent)) {
+              throw new Error("discountPercent must be a finite JSON number.");
+            }
+            input.discountPercent = discountPercent;
+          }
+
           const result = await createOffer(input);
           res.writeHead(result.ok ? 200 : 400, { "Content-Type": "application/json" });
           res.end(JSON.stringify(result));

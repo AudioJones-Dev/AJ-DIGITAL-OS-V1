@@ -22,6 +22,7 @@ This folder owns AJ Digital OS application source code, CLI commands, runtime mo
 - Match local naming, exports, error handling, and test patterns.
 - Keep patches small and reversible.
 - Add or update tests when behavior changes.
+- Hermes `POST /apps/offer-engine/create` must forward an explicitly supplied finite JSON-number `discountPercent` to the Offer Engine. Reject supplied non-numeric/null/overflow values with HTTP 400; omission preserves the engine default. The engine owns range and discount-tier approval/block rules. Verify the real request callback with synthetic state without starting a live service.
 - Prefer additive integration points over modifying core execution paths.
 - File-backed runtime stores must resolve paths through `src/core/runtime-paths.ts`
   (`resolveRuntimePath` for `runtime/`, `resolveLogsPath` for `logs/`) instead
@@ -36,6 +37,7 @@ This folder owns AJ Digital OS application source code, CLI commands, runtime mo
 
 ## Child DOX Index
 
+- `apps/offer-engine/` - offer creation, discount validation, and durable approval links and reconciliation.
 - `intelligence/founder-opportunity-engine/` - Founder Opportunity Engine website analysis, runtime-only Places-derived signals, scoring, compliance, and CRM-ready opportunity output.
 - `crm/` - tenant-native CRM foundation types, tenant context guards, and tenant-scoped stores.
 

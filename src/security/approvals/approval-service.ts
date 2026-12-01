@@ -26,6 +26,8 @@ export class ApprovalService {
 
   async createApprovalRequest(input: CreateApprovalInput): Promise<ApprovalRequest> {
     const request: ApprovalRequest = {
+      approvalType: input.approvalType,
+      ...(input.targetHash !== undefined ? { targetHash: input.targetHash } : {}),
       approvalId: randomUUID(),
       requestedAt: new Date().toISOString(),
       expiresAt: input.expiresAt,
