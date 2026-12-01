@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { compatibleDateTime } from "./compatible-datetime.schema.js";
 
 import { SecretReferenceSchema } from "./shared-integration.schema.js";
 
@@ -15,7 +16,7 @@ export const ProviderProfileSchema = z.object({
   supportedCapabilities: z.array(z.string().min(1)),
   secretRefs: z.array(SecretReferenceSchema),
   brandIds: z.array(z.string().min(1)),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-  metadata: z.record(z.unknown()),
+  createdAt: compatibleDateTime(),
+  updatedAt: compatibleDateTime(),
+  metadata: z.record(z.string(), z.unknown()),
 });

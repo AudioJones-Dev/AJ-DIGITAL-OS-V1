@@ -61,9 +61,8 @@ export function exportJsonSchema(name: string): Record<string, unknown> {
 }
 
 function zodToJsonSchema(schema: z.ZodTypeAny, title: string): Record<string, unknown> {
-  const def = schema._def as { typeName?: string };
-  switch (def.typeName) {
-    case "ZodObject": {
+  switch (schema.type) {
+    case "object": {
       const obj = schema as z.ZodObject<z.ZodRawShape>;
       const shape = obj.shape;
       const properties: Record<string, unknown> = {};
@@ -80,33 +79,33 @@ function zodToJsonSchema(schema: z.ZodTypeAny, title: string): Record<string, un
         ...(required.length > 0 ? { required } : {}),
       };
     }
-    case "ZodString":
+    case "string":
       return { type: "string" };
-    case "ZodNumber":
+    case "number":
       return { type: "number" };
-    case "ZodBoolean":
+    case "boolean":
       return { type: "boolean" };
-    case "ZodLiteral": {
-      const lit = (schema as z.ZodLiteral<unknown>)._def.value;
+    case "literal": {
+      const lit = (schema as z.ZodLiteral).value;
       return { const: lit };
     }
-    case "ZodEnum": {
-      const values = (schema as z.ZodEnum<[string, ...string[]]>)._def.values;
+    case "enum": {
+      const values = (schema as z.ZodEnum).options;
       return { type: "string", enum: values };
     }
-    case "ZodArray": {
-      const inner = (schema as z.ZodArray<z.ZodTypeAny>)._def.type;
+    case "array": {
+      const inner = (schema as z.ZodArray<z.ZodTypeAny>).element;
       return { type: "array", items: zodToJsonSchema(inner, "item") };
     }
-    case "ZodOptional":
-    case "ZodNullable": {
-      const inner = (schema as z.ZodOptional<z.ZodTypeAny> | z.ZodNullable<z.ZodTypeAny>)._def.innerType;
+    case "optional":
+    case "nullable": {
+      const inner = (schema as z.ZodOptional<z.ZodTypeAny> | z.ZodNullable<z.ZodTypeAny>).unwrap();
       return zodToJsonSchema(inner, title);
     }
-    case "ZodRecord":
+    case "record":
       return { type: "object", additionalProperties: true };
-    case "ZodUnion": {
-      const options = (schema as z.ZodUnion<[z.ZodTypeAny, ...z.ZodTypeAny[]]>)._def.options;
+    case "union": {
+      const options = (schema as z.ZodUnion<[z.ZodTypeAny, ...z.ZodTypeAny[]]>).options;
       return { anyOf: options.map((o) => zodToJsonSchema(o, title)) };
     }
     default:
@@ -191,7 +190,7 @@ const SystemEventZ = z.object({
   actorId: z.string().optional(),
   actorType: ActorTypeZ.optional(),
   environment: EnvironmentZ,
-  payload: z.record(z.unknown()),
+  payload: z.record(z.string(), z.unknown()),
   timestamp: z.string(),
   schemaVersion: z.string(),
   correlationId: z.string().optional(),
@@ -206,7 +205,7 @@ const CommandEnvelopeZ = z.object({
   actorId: z.string(),
   actorType: ActorTypeZ,
   environment: EnvironmentZ,
-  payload: z.record(z.unknown()),
+  payload: z.record(z.string(), z.unknown()),
   createdAt: z.string(),
   correlationId: z.string().optional(),
 });
@@ -229,7 +228,7 @@ const AttributionEventZ = z.object({
   runId: z.string().optional(),
   agentId: z.string().optional(),
   channel: z.string().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 // ── Normalized Entity schemas (L5) ──────────────────────────────────────

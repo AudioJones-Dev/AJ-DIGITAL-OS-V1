@@ -9,7 +9,8 @@ export type ApprovalType =
   | "client_data_export"
   | "browser_purchase"
   | "browser_send"
-  | "mcp_privileged_tool_call";
+  | "mcp_privileged_tool_call"
+  | "offer_approval";
 
 export type ApprovalState = "pending" | "approved" | "denied" | "expired" | "cancelled";
 
@@ -18,6 +19,9 @@ export type ApprovalChannel = "cli" | "telegram" | "dashboard" | "email" | "manu
 export type ApprovalEnvironment = "local" | "dev" | "staging" | "production";
 
 export interface ApprovalRequest {
+  /** Optional for records written before approval metadata was persisted. */
+  approvalType?: ApprovalType;
+  targetHash?: string;
   approvalId: string;
   requestedAt: string;
   expiresAt: string;
@@ -38,6 +42,7 @@ export interface ApprovalRequest {
 
 export interface CreateApprovalInput {
   approvalType: ApprovalType;
+  targetHash?: string;
   requestedByAgentId: string;
   permissionLevel: PermissionLevel;
   actionCategory: ActionCategory;

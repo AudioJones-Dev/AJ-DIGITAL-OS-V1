@@ -33,6 +33,18 @@ function baseOffer(overrides: Partial<Parameters<typeof createOffer>[0]> = {}) {
 }
 
 describe("Offer Engine", () => {
+  it("blocks an over-limit discount before persisting an offer", async () => {
+    const result = await createOffer(baseOffer({ discountPercent: 50 }));
+    expect(result.ok).toBe(false);
+    expect(result.governanceStatus).toBe("block");
+    expect(listEntities("offer")).toHaveLength(0);
+  });
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, 101])("rejects invalid direct-call discounts: %s", async (discountPercent) => {
+    expect((await createOffer(baseOffer({ discountPercent }))).ok).toBe(false);
+    expect(listEntities("offer")).toHaveLength(0);
+  });
+
   // 1. creates offer that passes governance and MAP scoring
   it("creates offer that passes governance and MAP scoring", async () => {
     const result = await createOffer(baseOffer());

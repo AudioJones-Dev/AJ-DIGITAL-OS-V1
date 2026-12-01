@@ -122,7 +122,19 @@ export type OfferBillingCycle = "once" | "monthly" | "quarterly" | "annually";
 export type OfferStatus = "draft" | "active" | "archived" | "deprecated";
 export type GovernanceStatus = "pending" | "approved" | "rejected";
 
+export interface OfferApprovalLink {
+  approvalId?: string;
+  status: "pending" | "approved" | "denied" | "expired" | "cancelled" | "unavailable" | "invalid";
+  targetHash: string;
+  expiresAt?: string;
+  approvedBy?: string;
+}
+
 export interface NormalizedOffer {
+  discountPercent?: number;
+  environment?: "local" | "dev" | "staging" | "production";
+  approvalRequired?: boolean;
+  approval?: OfferApprovalLink;
   entityId: string;
   tenantId?: string;
   title: string;

@@ -2,7 +2,8 @@
  * L12 Application Layer — CLI command surface.
  */
 
-import { createOffer } from "../apps/offer-engine/index.js";
+import { createOffer, inspectOfferApproval, decideOfferApproval } from "../apps/offer-engine/index.js";
+import type { OfferApprovalInput, OfferApprovalDecision, OfferApprovalResult } from "../apps/offer-engine/index.js";
 import type {
   CreateOfferInput,
   OfferEngineResult,
@@ -56,6 +57,8 @@ export class OfferCreateCommand {
         console.log(`  mapScore: ${result.mapScore} (${result.decisionBand})`);
       }
       if (result.offer) console.log(`  entityId: ${result.offer.entityId}`);
+      if (result.approvalId) console.log(`  approvalId: ${result.approvalId}`);
+      if (result.offer?.approval) console.log(`  approvalStatus: ${result.offer.approval.status}`);
       for (const r of result.blockedReasons ?? []) console.log(`  blocked: ${r}`);
       for (const w of result.warnings ?? []) console.log(`  warn: ${w}`);
       if (result.error) console.log(`  error: ${result.error}`);
@@ -65,6 +68,32 @@ export class OfferCreateCommand {
       result,
       ...(result.error !== undefined ? { error: result.error } : {}),
     };
+  }
+}
+
+export class OfferInspectCommand {
+  async run(input: OfferApprovalInput & BaseInput): Promise<OfferApprovalResult> {
+    const result = await inspectOfferApproval(input);
+    printOfferApproval(input, result);
+    return result;
+  }
+}
+
+export class OfferApprovalCommand {
+  async run(input: OfferApprovalInput & BaseInput & { decision: OfferApprovalDecision; actorId: string }): Promise<OfferApprovalResult> {
+    const result = await decideOfferApproval(input);
+    printOfferApproval(input, result);
+    return result;
+  }
+}
+
+function printOfferApproval(input: BaseInput, result: OfferApprovalResult): void {
+  if (input.json) emitJson(input, result);
+  else {
+    console.log(`Offer approval: ${result.offer?.approval?.status ?? result.offer?.governanceStatus ?? "unavailable"}`);
+    console.log(`  canProceed: ${result.canProceed}`);
+    if (result.offer?.approval?.approvalId) console.log(`  approvalId: ${result.offer.approval.approvalId}`);
+    if (result.error) console.error(result.error);
   }
 }
 

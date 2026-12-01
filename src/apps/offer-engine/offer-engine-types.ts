@@ -12,6 +12,7 @@ import type {
   MapEvaluation,
 } from "../../decision/decision-types.js";
 import type { NormalizedOffer } from "../../normalization/normalization-types.js";
+import type { ApprovalEnvironment } from "../../security/approvals/approval-types.js";
 
 export interface CreateOfferInput {
   title: string;
@@ -27,6 +28,8 @@ export interface CreateOfferInput {
   meaningfulScore?: number;
   actionableScore?: number;
   profitableScore?: number;
+  discountPercent?: number;
+  environment?: ApprovalEnvironment;
 }
 
 export interface OfferEngineResult {
@@ -41,4 +44,5 @@ export interface OfferEngineResult {
   blockedReasons?: string[];
   warnings?: string[];
   error?: string;
+  approvalId?: string;
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { compatibleDateTime } from "./compatible-datetime.schema.js";
 
 export const SecretReferenceSchema = z.object({
   provider: z.string().min(1),
@@ -29,7 +30,7 @@ export const IntegrationStatusRecordSchema = z.object({
     "disabled",
   ]),
   message: z.string(),
-  lastCheckedAt: z.string().datetime().optional(),
-  lastConnectedAt: z.string().datetime().optional(),
+  lastCheckedAt: compatibleDateTime().optional(),
+  lastConnectedAt: compatibleDateTime().optional(),
   lastErrorCode: z.string().min(1).optional(),
 });

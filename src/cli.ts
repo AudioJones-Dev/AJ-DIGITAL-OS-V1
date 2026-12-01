@@ -95,6 +95,8 @@ import {
   TrackRunCommand,
   UiStartCommand,
   OfferCreateCommand,
+  OfferInspectCommand,
+  OfferApprovalCommand,
   DiagnoseCommand,
   ContentBriefCommand,
   MapEvaluateCommand,
@@ -125,6 +127,7 @@ import type { DecisionCategory, DecisionEnvironment } from "./decision/decision-
 import type { DiagnosticCategory } from "./apps/diagnostic-engine/index.js";
 import type { ContentBriefType } from "./apps/content-engine/index.js";
 import type { AssetFormat } from "./normalization/normalization-types.js";
+import type { OfferApprovalDecision } from "./apps/offer-engine/index.js";
 
 const DEFAULT_RETRIEVAL_ENVIRONMENT: RetrievalEnvironment = "development";
 const DEFAULT_RETRIEVAL_MAX_RESULTS = 5;
@@ -1269,6 +1272,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const meaningfulScore = getNumberFlag(parsed.flags, "meaningful");
           const actionableScore = getNumberFlag(parsed.flags, "actionable");
           const profitableScore = getNumberFlag(parsed.flags, "profitable");
+          const discountPercent = getNumberFlag(parsed.flags, "discountPercent");
+          if (Object.hasOwn(parsed.flags, "discountPercent") && discountPercent === undefined) {
+            throw new Error("--discountPercent requires a numeric value.");
+          }
+          const offerScope = getOfferScope(parsed.flags);
 
           const result = await new OfferCreateCommand().run({
             title,
@@ -1277,6 +1285,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             currency,
             deliverables,
             createdBy,
+            ...offerScope,
+            ...(discountPercent !== undefined ? { discountPercent } : {}),
             json: hasFlag(parsed.flags, "json"),
             ...(guarantees.length > 0 ? { guarantees } : {}),
             ...(timeline !== undefined ? { timeline } : {}),
@@ -1286,6 +1296,24 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             ...(actionableScore !== undefined ? { actionableScore } : {}),
             ...(profitableScore !== undefined ? { profitableScore } : {}),
           });
+          return result.ok ? 0 : 1;
+        }
+      case "offer-inspect":
+      case "offer-approval":
+        {
+          const offerId = getStringFlag(parsed.flags, "offerId");
+          if (!offerId) throw new Error(`${command} requires --offerId.`);
+          const input = { offerId, ...getOfferScope(parsed.flags), json: hasFlag(parsed.flags, "json") };
+          if (command === "offer-inspect") {
+            const result = await new OfferInspectCommand().run(input);
+            return result.ok ? 0 : 1;
+          }
+          const offerDecision = getStringFlag(parsed.flags, "decision");
+          const actorId = getStringFlag(parsed.flags, "actorId");
+          if (!actorId || !offerDecision || !["request", "approve", "deny", "cancel"].includes(offerDecision)) {
+            throw new Error("offer-approval requires --actorId and --decision request|approve|deny|cancel.");
+          }
+          const result = await new OfferApprovalCommand().run({ ...input, actorId, decision: offerDecision as OfferApprovalDecision });
           return result.ok ? 0 : 1;
         }
       case "diagnose":
@@ -1906,6 +1934,14 @@ function parseDecisionCategory(value: string | undefined): DecisionCategory | un
     default:
       return undefined;
   }
+}
+
+function getOfferScope(flags: Record<string, string | boolean | undefined>): { environment: DecisionEnvironment; tenantId?: string } {
+  const environment = parseDecisionEnvironment(getStringFlag(flags, "environment"));
+  if (Object.hasOwn(flags, "environment") && !environment) throw new Error("--environment must be local, dev, staging, or production.");
+  const tenantId = getStringFlag(flags, "tenantId");
+  if (Object.hasOwn(flags, "tenantId") && !tenantId?.trim()) throw new Error("--tenantId requires a non-empty value.");
+  return { environment: environment ?? "local", ...(tenantId !== undefined ? { tenantId } : {}) };
 }
 
 function parseDecisionEnvironment(value: string | undefined): DecisionEnvironment | undefined {

@@ -9,6 +9,7 @@ import {
   emitEntityNormalizationFailed,
   emitEntityNormalized,
   getEntity,
+  hasOfferLifecycleFields,
   listEntities,
   normalizeAsset,
   normalizeContact,
@@ -101,6 +102,13 @@ export class NormalizeEntityCommand {
 
     try {
       const entity = dispatchNormalize(entityType, raw);
+      if (entityType === "offer") {
+        // Use the canonical ID: normalizers may trim/coerce the raw identifier.
+        const existing = getEntity("offer", entity.entityId);
+        if (existing && hasOfferLifecycleFields(existing)) {
+          throw new Error("Existing governed offers must be managed through the Offer Engine; generic normalization cannot replace them.");
+        }
+      }
       saveEntity(entityType, entity as never);
       appendNormalizationAudit({
         eventType: "entity_normalized",

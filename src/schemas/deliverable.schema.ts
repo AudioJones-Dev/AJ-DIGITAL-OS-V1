@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { compatibleDateTime } from "./compatible-datetime.schema.js";
 
 export const DeliverableOutputPolicySchema = z.object({
   draftsPath: z.string().min(1),
@@ -48,12 +49,12 @@ export const DeliverableSchema = z.object({
   approvalRequired: z.boolean(),
   approvalPolicy: DeliverableApprovalRoutingPolicySchema,
   approvedBy: z.string().min(1).optional(),
-  approvedAt: z.string().datetime().optional(),
+  approvedAt: compatibleDateTime().optional(),
   approvalNotes: z.string().optional(),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-  publishedAt: z.string().datetime().optional(),
-  metadata: z.record(z.unknown()),
+  createdAt: compatibleDateTime(),
+  updatedAt: compatibleDateTime(),
+  publishedAt: compatibleDateTime().optional(),
+  metadata: z.record(z.string(), z.unknown()),
 });
 
 export type DeliverableRecord = z.infer<typeof DeliverableSchema>;

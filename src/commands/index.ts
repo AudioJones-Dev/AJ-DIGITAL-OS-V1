@@ -459,7 +459,7 @@ export { LeadToOfferCommand } from "./lead-to-offer.command.js";
 export type { LeadToOfferCommandInput, LeadToOfferCommandResult } from "./lead-to-offer.command.js";
 
 
-export { OfferCreateCommand, DiagnoseCommand, ContentBriefCommand } from "./apps.commands.js";
+export { OfferCreateCommand, OfferInspectCommand, OfferApprovalCommand, DiagnoseCommand, ContentBriefCommand } from "./apps.commands.js";
 export type {
   OfferCreateCommandInput, OfferCreateCommandResult,
   DiagnoseCommandInput, DiagnoseCommandResult,

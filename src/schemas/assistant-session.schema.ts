@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { compatibleDateTime } from "./compatible-datetime.schema.js";
 
 export const AssistantSessionRouteSchema = z.object({
   provider: z.string().min(1),
@@ -8,7 +9,7 @@ export const AssistantSessionRouteSchema = z.object({
 
 export const AssistantSessionSchema = z.object({
   sessionId: z.string().min(1),
-  timestamp: z.string().datetime(),
+  timestamp: compatibleDateTime(),
   sourceCommand: z.enum(["assistant", "assistant-start", "assistant-shell", "assistant-ui"]),
   launched: z.boolean(),
   mode: z.string().min(1),
