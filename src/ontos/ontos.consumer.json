@@ -1,0 +1,19 @@
+{
+  "ontos": {
+    "application_id": "aj-digital-os",
+    "version": "0.2.0",
+    "domains": ["identity", "business", "work", "integration"],
+    "owned_entities": [
+      "ontos:organization",
+      "ontos:tenant",
+      "ontos:principal",
+      "ontos:external_reference"
+    ],
+    "consumed_entities": [
+      "ontos:event",
+      "ontos:knowledge_artifact",
+      "ontos:evidence"
+    ],
+    "compatibility_policy": "pinned"
+  }
+}
