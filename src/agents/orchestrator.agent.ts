@@ -22,9 +22,9 @@ const OrchestratorInputSchema = z.object({
   objective: z.string().min(1),
   clientId: z.string().min(1),
   approvalRequired: z.boolean().default(true),
-  sourceMaterials: z.array(z.record(z.unknown())).default([]),
-  constraints: z.record(z.unknown()).default({}),
-  metadata: z.record(z.unknown()).default({}),
+  sourceMaterials: z.array(z.record(z.string(), z.unknown())).default([]),
+  constraints: z.record(z.string(), z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 
 export type OrchestratorInput = z.infer<typeof OrchestratorInputSchema>;

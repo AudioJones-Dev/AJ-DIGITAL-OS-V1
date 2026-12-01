@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { compatibleDateTime } from "./compatible-datetime.schema.js";
 
 const ModelTaskUsageClassSchema = z.enum([
   "advisory",
@@ -13,7 +14,7 @@ export const BrandModelOverrideSchema = z.object({
   baseModel: z.string().min(1).optional(),
   fineTuneReference: z.string().min(1).optional(),
   preferredTaskClasses: z.array(ModelTaskUsageClassSchema),
-  metadata: z.record(z.unknown()),
+  metadata: z.record(z.string(), z.unknown()),
 });
 
 export const ModelRoutingPreferencesSchema = z.object({
@@ -38,8 +39,8 @@ export const ModelProfileSchema = z.object({
   taskUsageClasses: z.array(ModelTaskUsageClassSchema),
   routingPreferences: ModelRoutingPreferencesSchema,
   brandOverrides: z.array(BrandModelOverrideSchema),
-  taskTypePreferences: z.record(z.string()),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-  metadata: z.record(z.unknown()),
+  taskTypePreferences: z.record(z.string(), z.string()),
+  createdAt: compatibleDateTime(),
+  updatedAt: compatibleDateTime(),
+  metadata: z.record(z.string(), z.unknown()),
 });

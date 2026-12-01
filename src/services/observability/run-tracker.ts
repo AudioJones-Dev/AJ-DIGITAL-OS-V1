@@ -77,7 +77,7 @@ const RunEventSchema = z.object({
   actor: z.string().min(1).optional(),
   source: z.string().min(1).optional(),
   message: z.string().min(1).optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 const RunEventArraySchema = z.array(RunEventSchema);

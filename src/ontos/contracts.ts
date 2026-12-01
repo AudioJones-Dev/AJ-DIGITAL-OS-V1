@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { compatibleDateTime } from "../schemas/compatible-datetime.schema.js";
 import consumerManifestJson from "./ontos.consumer.json" with { type: "json" };
 import releaseMetadataJson from "./ontos-release.json" with { type: "json" };
 
@@ -10,7 +11,7 @@ const uuidString = z
 const semverString = z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/);
 const conceptIdString = z.string().regex(/^ontos:[a-z][a-z0-9_]*$/);
 const kebabIdString = z.string().regex(/^[a-z][a-z0-9-]*$/);
-const isoDateTimeString = z.string().datetime({ offset: true });
+const isoDateTimeString = compatibleDateTime({ offset: true });
 
 export const OntosClassificationSchema = z.enum([
   "public",
@@ -97,7 +98,7 @@ export const OntosEventEnvelopeSchema = z
     causationid: uuidString.nullable().optional(),
     classification: OntosClassificationSchema,
     data: z
-      .record(z.unknown())
+      .record(z.string(), z.unknown())
       .refine((obj) => Object.keys(obj).length >= 1, "Event data must have at least one property"),
   })
   .strict();

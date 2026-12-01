@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { compatibleDateTime } from "./compatible-datetime.schema.js";
 
 import {
   IntegrationStatusRecordSchema,
@@ -19,8 +20,8 @@ export const ApiIntegrationProfileSchema = z.object({
   capabilities: z.array(z.string().min(1)),
   secretRefs: z.array(SecretReferenceSchema),
   status: IntegrationStatusRecordSchema,
-  settings: z.record(z.unknown()),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-  metadata: z.record(z.unknown()),
+  settings: z.record(z.string(), z.unknown()),
+  createdAt: compatibleDateTime(),
+  updatedAt: compatibleDateTime(),
+  metadata: z.record(z.string(), z.unknown()),
 });

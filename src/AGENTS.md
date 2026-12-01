@@ -22,6 +22,7 @@ This folder owns AJ Digital OS application source code, CLI commands, runtime mo
 - Match local naming, exports, error handling, and test patterns.
 - Keep patches small and reversible.
 - Add or update tests when behavior changes.
+- Persisted datetime schemas use `schemas/compatible-datetime.schema.ts` to retain minute, second and fractional precision across the Zod upgrade without rewriting values. UTC-only fields must keep rejecting offsets and local times; offset-enabled contracts may also accept valid compact offsets. Verify persisted registry and conversation reads with synthetic fixtures.
 - Hermes `POST /apps/offer-engine/create` must forward an explicitly supplied finite JSON-number `discountPercent` to the Offer Engine. Reject supplied non-numeric/null/overflow values with HTTP 400; omission preserves the engine default. The engine owns range and discount-tier approval/block rules. Verify the real request callback with synthetic state without starting a live service.
 - Prefer additive integration points over modifying core execution paths.
 - File-backed runtime stores must resolve paths through `src/core/runtime-paths.ts`
