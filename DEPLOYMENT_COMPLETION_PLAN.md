@@ -38,6 +38,8 @@ Current immediate package is Phase3 replacement draft publication and hosted qua
 
 ## Phase3 controls
 
+Replacement draft: [#162](https://github.com/AudioJones-Dev/AJ-DIGITAL-OS-V1/pull/162). Hosted results are authoritative only for its exact current head.
+
 Exact reviewed implementation is commit 4fef132d8102dcea423c69e43935b1c63be0ff3e: ten files, 674 insertions/nine deletions against eb59b4a. The roadmap/status files are a separate documentation commit; they do not change the reviewed implementation. Local source checks passed 65 focused and 717 full-suite tests with 12 DB skips; independent Standards and Spec reviewers found no remaining blockers.
 
 Standard hosted Release Readiness starts crm-rls-isolation. The owner separately authorized that existing job with disposable PostgreSQL16 exclusively on GitHub-hosted runners: runner-local test credentials, synthetic fixtures, no production secrets or Neon/Supabase/provider connection, non-owner/non-superuser/non-BYPASSRLS application roles, cross-tenant denial and resource teardown. No other DB work is authorized.

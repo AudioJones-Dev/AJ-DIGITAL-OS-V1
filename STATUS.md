@@ -2,11 +2,11 @@
 
 ## Current milestone
 
-Phase3 claims governance is in progress, awaiting controlled replacement publication/hosted qualification and then owner merge authorization. Phases0–2 are complete. The later phases and acceptance gates are fixed in [DEPLOYMENT_COMPLETION_PLAN.md](DEPLOYMENT_COMPLETION_PLAN.md).
+Phase3 claims governance is in progress: replacement draft [#162](https://github.com/AudioJones-Dev/AJ-DIGITAL-OS-V1/pull/162) is published. Exact-head hosted qualification must pass before an owner merge decision; merge is not authorized. Phases0–2 are complete. The later phases and acceptance gates are fixed in [DEPLOYMENT_COMPLETION_PLAN.md](DEPLOYMENT_COMPLETION_PLAN.md).
 
 - Verified integrated baseline: eb59b4ad46eda91c8b3a8db228dd8e29c08a8398, merged via #156.
 - Exact reviewed claims implementation: 4fef132d8102dcea423c69e43935b1c63be0ff3e.
-- Recovery branch: codex/claims69-recovery. Replacement PR/checks must be verified against its exact current head; documentation commits do not replace the source identity above.
+- Recovery branch: codex/claims69-recovery. [Replacement PR checks](https://github.com/AudioJones-Dev/AJ-DIGITAL-OS-V1/pull/162/checks) must be verified against its exact current head; documentation commits do not replace the source identity above.
 - Original #69 remains historical/open; do not merge or close it in this package. Original #73 is closed as superseded by #156; historical branches/worktrees/evidence are preserved.
 - Proposed domain: https://os.ajdigital.app. No domain, application deployment, identity service or database project was provisioned.
 
