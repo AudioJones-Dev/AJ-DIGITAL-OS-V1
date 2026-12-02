@@ -118,6 +118,9 @@ export class AssistantStartCommand {
     });
     await this.recordConversation(task, assistant, session?.sessionId, result.warnings);
     await this.recordDeliverable("assistant-start", assistant, result.warnings, input.autoSubmitForApproval);
+    for (const warning of assistant.warnings) {
+      if (!result.warnings.includes(warning)) result.warnings.push(warning);
+    }
 
     this.renderResult(result, input.json === true, mode);
     return result;

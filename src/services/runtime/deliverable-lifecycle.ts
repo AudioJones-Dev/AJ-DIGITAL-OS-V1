@@ -1,6 +1,8 @@
 import { mkdir, rename } from "node:fs/promises";
 import path from "node:path";
 
+import { RunManager } from "../../core/run-manager.js";
+import { evaluateDeliverableClaims, evaluateRunClaims } from "../../governance/deliverable-governance.js";
 import { PublisherAgent } from "../../agents/publisher.agent.js";
 import { DeliverableStore } from "../../core/deliverable-store.js";
 import { SemanticMemoryIndexer } from "../../memory/semantic-memory-indexer.js";
@@ -36,6 +38,7 @@ export class DeliverableLifecycleService {
     private readonly store = new DeliverableStore(),
     private readonly outputPathResolver = new OutputPathResolver(),
     private readonly semanticMemoryIndexer = new SemanticMemoryIndexer(),
+    private readonly runManager = new RunManager(),
   ) {}
 
   async submitForApproval(input: DeliverableLifecycleInput): Promise<DeliverableLifecycleResult> {
@@ -61,6 +64,11 @@ export class DeliverableLifecycleService {
   }
 
   async publishDeliverable(input: DeliverableLifecycleInput): Promise<DeliverableLifecycleResult> {
+    try { return await this.publishChecked(input); }
+    catch { return { ok: false, action: "publish", warnings: [], errors: ["Deliverable publication unavailable."] }; }
+  }
+
+  private async publishChecked(input: DeliverableLifecycleInput): Promise<DeliverableLifecycleResult> {
     const deliverable = await this.store.getById(input.deliverableId);
     if (!deliverable) {
       return {
@@ -82,10 +90,26 @@ export class DeliverableLifecycleService {
     }
 
     if (deliverable.runId && !deliverable.outputPath && deliverable.outputFiles.length === 0) {
-      const publishResult = await new PublisherAgent().publish({ runId: deliverable.runId, target: "local" });
-      const updated = publishResult.ok
-        ? await this.store.getLatestByRunId(deliverable.runId)
-        : deliverable;
+      const run = await this.runManager.getRun(deliverable.runId);
+      if (!run || run.clientId !== deliverable.clientId) {
+        return { ok: false, action: "publish", deliverable, warnings: [], errors: ["claims_check_unavailable"] };
+      }
+      const publishResult = await new PublisherAgent(this.runManager).publish({ runId: deliverable.runId, deliverableId: deliverable.deliverableId, target: "local" });
+      let updated = publishResult.ok ? undefined : deliverable;
+      const warnings = [...publishResult.warnings];
+      if (publishResult.ok) {
+        // Publication is already complete: a registry refresh must not invite a retry.
+        try { updated = await this.store.getLatestByRunId(deliverable.runId); }
+        catch { /* The warning below covers unavailable or stale refreshed records. */ }
+        if (updated && (updated.status !== "published" || updated.deliverableId !== deliverable.deliverableId
+          || updated.runId !== deliverable.runId || updated.clientId !== deliverable.clientId
+          || !publishResult.publishedPath || updated.outputPath !== publishResult.publishedPath
+          || updated.outputFiles.length !== publishResult.filesWritten.length
+          || updated.outputFiles.some((file, index) => file !== publishResult.filesWritten[index]))) updated = undefined;
+        if (!updated && !warnings.includes("deliverable_registry_refresh_unavailable")) {
+          warnings.push("deliverable_registry_refresh_unavailable");
+        }
+      }
       if (publishResult.ok && updated) {
         await this.safeIndexDeliverable(updated);
       }
@@ -93,7 +117,7 @@ export class DeliverableLifecycleService {
         ok: publishResult.ok,
         action: "publish",
         ...(updated ? { deliverable: updated } : {}),
-        warnings: publishResult.warnings,
+        warnings,
         errors: publishResult.errors,
       };
     }
@@ -116,6 +140,7 @@ export class DeliverableLifecycleService {
     notes?: string;
     approvalRequired: boolean;
   }): Promise<DeliverableLifecycleResult> {
+    let claimsWarnings: string[] = [];
     try {
       const existing = await this.store.getById(input.deliverableId);
       if (!existing) {
@@ -139,6 +164,18 @@ export class DeliverableLifecycleService {
         };
       }
 
+      if (input.action !== "approve") {
+        const runBacked = existing.runId && !existing.outputPath && existing.outputFiles.length === 0;
+        const run = runBacked ? await this.runManager.getRun(existing.runId!) : undefined;
+        if (runBacked && (!run || run.clientId !== existing.clientId)) {
+          return { ok: false, action: input.action, deliverable: existing, warnings: [], errors: ["claims_check_unavailable"] };
+        }
+        const claims = run ? await evaluateRunClaims(run, { id: existing.deliverableId, deliverableId: existing.deliverableId, runId: run.runId, clientId: existing.clientId })
+          : await evaluateDeliverableClaims(existing);
+        claimsWarnings = claims.warnings;
+        if (claims.blocked || !claims.evaluated) return { ok: false, action: input.action,
+          deliverable: existing, warnings: claims.warnings, errors: claims.reasons.map(reason => `claims_check: ${reason}`) };
+      }
       const moved = await this.moveOutputArtifacts(existing, input.nextStatus);
       const timestamp = new Date().toISOString();
       const deliverable = await this.store.transition(existing.deliverableId, input.nextStatus, (current) => ({
@@ -177,14 +214,14 @@ export class DeliverableLifecycleService {
         ok: true,
         action: input.action,
         deliverable,
-        warnings: moved.warnings,
+        warnings: [...claimsWarnings, ...moved.warnings],
         errors: [],
       };
     } catch (error) {
       return {
         ok: false,
         action: input.action,
-        warnings: [],
+        warnings: claimsWarnings,
         errors: [error instanceof Error ? error.message : "Unknown deliverable lifecycle error."],
       };
     }
