@@ -1,6 +1,7 @@
 ﻿import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { evaluateRunClaims } from "../governance/deliverable-governance.js";
 import { emitEvent } from "../attribution/attribution-tracker.js";
 import type { AttributionChannel } from "../attribution/attribution-types.js";
 import { logger } from "../core/logger.js";
@@ -19,6 +20,8 @@ import type { PermissionLevel } from "../security/permissions/permission-levels.
 
 export interface PublisherInput {
   runId: string;
+  /** Existing deliverable being published through its lifecycle. */
+  deliverableId?: string | undefined;
   target?: "local";
   enforcement?: PublisherEnforcementContext | undefined;
 }
@@ -69,10 +72,19 @@ export class PublisherAgent {
       };
     }
 
+    let claimsWarnings: string[] = [];
     try {
       logger.info("Publisher loading run.", { runId: input.runId });
       const run = await this.loadRun(input.runId);
       this.assertExecutableRun(run);
+      const claims = await evaluateRunClaims(run, { id: input.deliverableId ?? run.runId,
+        runId: run.runId, deliverableId: input.deliverableId, clientId: run.clientId });
+      claimsWarnings = claims.warnings;
+      if (claims.blocked || !claims.evaluated) {
+        return { ok: false, agent: "publisher", runId: run.runId, clientId: run.clientId,
+          status: "failed", filesWritten: [], warnings: claims.warnings,
+          errors: claims.reasons.map(reason => `claims_check: ${reason}`) };
+      }
 
       logger.info("Publisher starting execution.", {
         runId: run.runId,
@@ -145,7 +157,7 @@ export class PublisherAgent {
         status: "executed",
         publishedPath: outputDirectory,
         filesWritten,
-        warnings: [],
+        warnings: claimsWarnings,
         errors: [],
       };
     } catch (error) {
@@ -162,7 +174,7 @@ export class PublisherAgent {
         runId: input.runId,
         status: "failed",
         filesWritten: [],
-        warnings: [],
+        warnings: claimsWarnings,
         errors: [message],
       };
     }

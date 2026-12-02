@@ -140,6 +140,9 @@ export class DeliverableRecorder {
         actor: "system",
         notes: "Auto-submitted for approval by the assistant runtime.",
       });
+      for (const warning of submission.warnings) {
+        if (!assistant.warnings.includes(warning)) assistant.warnings.push(warning);
+      }
       if (!submission.ok) {
         assistant.warnings.push(...submission.errors);
         await this.safeIndexDeliverable(saved, assistant);

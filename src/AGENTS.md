@@ -30,6 +30,10 @@ This folder owns AJ Digital OS application source code, CLI commands, runtime mo
   of hard-coding `process.cwd()` paths, so tests and smoke runs can isolate
   state with `AJ_RUNTIME_DIR`.
 
+- Outbound local publication uses the claims-only helper in `governance/deliverable-governance.ts`. Scan every written workflow asset (and transcript summary), and every materialized artifact before moves. Unavailable/incomplete/unsupported scans block submit/publication; preserve warning-only findings through caller results. Reuse legal-v1 patterns without full-governance brand attribution. Audit reasons/attribution contain patterns/counts, never content. This gate does not classify claim domains or grant comms approvals. Materialized scans trust the current stage output root, reject symlinks/escapes, and enforce complete UTF-8 text scanning within exported byte/file/depth limits. File-backed publication retains its single-operator assumption; concurrent external file edits are not supported.
+
+- Claims telemetry preserves separate run and deliverable identities; linked events use the real run ID. Successful publication remains successful if only registry refresh fails: return existing warnings plus `deliverable_registry_refresh_unavailable`, omit stale deliverable metadata, and never republish. Auto-submit warnings must reach assistant/operator output, including assistant-start aggregation.
+
 ## Verification
 
 - For source changes, use the applicable `.codex/validation.json` set.

@@ -26,6 +26,10 @@ This folder owns AJ Digital OS automated tests, fixtures, and validation coverag
   `tests/setup/test-env.ts`; do not hard-code `<cwd>/runtime` or `<cwd>/logs`
   cleanup paths.
 
+- Claims-gate tests must cover real publisher and materialized/run-backed lifecycle paths before any writes/moves, warning propagation and accurate claims-only attribution. Exercise unavailable policy, incomplete scans, directory contents, byte/file/depth limits, invalid text and path/symlink rejection using synthetic state. Passing claims checks must not bypass existing action enforcement or imply comms approval.
+
+- Verify claims run/deliverable/tenant correlation, success-with-warning after post-publication registry failure, and recorder-to-assistant CLI/shell/web warning delivery. No duplicate publication or stale refreshed metadata is allowed.
+
 ## Verification
 
 - Run targeted tests when available.
