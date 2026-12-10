@@ -75,10 +75,10 @@ import type {
   RetrievalSearchRequest,
   RetrievalSourceType,
 } from "../retrieval/retrieval-types.js";
-import { executeControlAction } from "../control-plane/run-registry/control-actions.js";
+import { executeControlAction, type ControlActionReceiptContext } from "../control-plane/run-registry/control-actions.js";
 import { getAuditEvents } from "../control-plane/run-registry/run-audit-log.js";
 import { listAgents } from "../security/agents/agent-registry.js";
-import type { ControlAction } from "../control-plane/run-registry/run-control-types.js";
+import { ACTION_RISK, type ControlAction } from "../control-plane/run-registry/run-control-types.js";
 import {
   validateStateTransition,
   getAllowedTransitions as getAllowedRunStateTransitions,
@@ -1353,35 +1353,38 @@ export function startHermesApi(port?: number): void {
         .then(async (raw) => {
           const body = JSON.parse(raw) as Record<string, unknown>;
           const action = body["action"] as ControlAction | undefined;
-          // Accept new contract { actor, actorType, tenantId } and legacy { performedBy, approvalGranted }
-          const actor = body["actor"] !== undefined ? String(body["actor"]).trim() : undefined;
-          const actorType = body["actorType"] !== undefined ? String(body["actorType"]).trim() : undefined;
-          const tenantId = body["tenantId"] !== undefined ? String(body["tenantId"]) : undefined;
-          const performedByLegacy = body["performedBy"] !== undefined ? String(body["performedBy"]).trim() : undefined;
-          const performedBy = actor ?? performedByLegacy ?? "system";
           const reason = body["reason"] !== undefined ? String(body["reason"]) : undefined;
-          const approvalGranted = body["approvalGranted"] === true;
-          if (!action) {
+          if (!action || !(action in ACTION_RISK)) {
             res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ ok: false, error: "action is required" }));
+            res.end(JSON.stringify({ ok: false, error: "valid action is required" }));
             return;
           }
-          // If new contract used (actor/actorType/tenantId provided), build full context
-          if (actor !== undefined || tenantId !== undefined) {
-            const ctx: import("../control-plane/run-registry/control-context.js").ControlActionContext = {
-              agentId: performedBy,
-              permissionLevel: 2,
-              environment: (process.env.HERMES_ENVIRONMENT as "local" | "dev" | "staging" | "production") ?? "local",
-              performedBy: actorType === "system" ? "system" : performedBy,
-              ...(tenantId !== undefined ? { tenantId } : {}),
-            };
-            const result = await executeControlAction(runId, action, ctx, reason);
-            const status = result.success ? 200 : result.requiresApproval ? 403 : result.blocked ? 403 : 400;
-            res.writeHead(status, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ ok: result.success, ...result }));
+          if (
+            "approvalGranted" in body
+            || String(body["actorType"] ?? "").trim().toLowerCase() === "system"
+            || String(body["actor"] ?? "").trim().toLowerCase() === "system"
+            || String(body["performedBy"] ?? "").trim().toLowerCase() === "system"
+            || "tenantId" in body
+          ) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: "Caller-supplied approval, system identity, or tenant identity is not trusted" }));
             return;
           }
-          const result = await executeControlAction(runId, action, performedBy, reason, approvalGranted);
+          const approvalId = body["approvalId"];
+          if (approvalId !== undefined && (typeof approvalId !== "string" || !approvalId.trim())) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: "approvalId must be a nonempty string" }));
+            return;
+          }
+          // The bearer gate establishes only this service identity, never a human or tenant.
+          const ctx: ControlActionReceiptContext = {
+            agentId: "hermes-status-api",
+            permissionLevel: 2,
+            environment: (process.env.HERMES_ENVIRONMENT as "local" | "dev" | "staging" | "production") ?? "local",
+            performedBy: "hermes-status-api",
+            ...(typeof approvalId === "string" ? { approvalId } : {}),
+          };
+          const result = await executeControlAction(runId, action, ctx, reason);
           const status = result.success ? 200 : result.requiresApproval ? 403 : result.blocked ? 403 : 400;
           res.writeHead(status, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ ok: result.success, ...result }));

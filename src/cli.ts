@@ -711,12 +711,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         {
           const runId = getStringFlag(parsed.flags, "runId") ?? "";
           const action = getStringFlag(parsed.flags, "action") ?? "";
-          if (!runId || !action) { console.error("Usage: control-run --runId <id> --action <action> [--by <user>] [--reason <text>]"); return 1; }
+          if (!runId || !action) { console.error("Usage: control-run --runId <id> --action <action> [--approval-id <id>] [--reason <text>]"); return 1; }
           const controlRunInput: import("./commands/control-run.command.js").ControlRunCommandInput = { runId, action };
           const byFlag = getStringFlag(parsed.flags, "by");
           if (byFlag !== undefined) controlRunInput.by = byFlag;
           const reasonFlag = getStringFlag(parsed.flags, "reason");
           if (reasonFlag !== undefined) controlRunInput.reason = reasonFlag;
+          const approvalIdFlag = getStringFlag(parsed.flags, "approval-id");
+          if (approvalIdFlag !== undefined) controlRunInput.approvalId = approvalIdFlag;
           if (hasFlag(parsed.flags, "approval-granted")) controlRunInput.approvalGranted = true;
           if (hasFlag(parsed.flags, "json")) controlRunInput.json = true;
           const result = await new ControlRunCommand().run(controlRunInput);

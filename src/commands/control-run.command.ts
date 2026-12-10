@@ -7,6 +7,7 @@ export interface ControlRunCommandInput {
   by?: string;
   reason?: string;
   approvalGranted?: boolean;
+  approvalId?: string;
   json?: boolean;
 }
 
@@ -20,12 +21,22 @@ export interface ControlRunCommandResult {
 export class ControlRunCommand {
   async run(input: ControlRunCommandInput): Promise<ControlRunCommandResult> {
     try {
+      if (input.approvalGranted || input.by !== undefined) {
+        const error = "--approval-granted and --by cannot establish approval or actor identity; use --approval-id";
+        console.error(error);
+        return { ok: false, error };
+      }
       const result = await executeControlAction(
         input.runId,
         input.action as ControlAction,
-        input.by ?? "cli",
+        {
+          agentId: "local-cli",
+          permissionLevel: 2,
+          environment: "local",
+          performedBy: "local-cli",
+          ...(input.approvalId !== undefined ? { approvalId: input.approvalId } : {}),
+        },
         input.reason,
-        input.approvalGranted,
       );
 
       if (input.json) {
@@ -33,7 +44,7 @@ export class ControlRunCommand {
       } else if (result.success) {
         console.log(`Action '${input.action}' applied. New state: ${result.newState}`);
       } else if (result.requiresApproval) {
-        console.log(`Action '${input.action}' requires approval. Re-run with --approval-granted flag after obtaining approval.`);
+        console.log(`Action '${input.action}' requires approval ${result.approvalId ?? ""}. Re-run with --approval-id after approval.`);
       } else {
         console.error(`Action failed: ${result.error}`);
       }

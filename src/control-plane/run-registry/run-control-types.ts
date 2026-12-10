@@ -9,6 +9,8 @@ export type ControlAction =
 export interface ControlRunRecord {
   runId: string;
   agentId: string;
+  /** Monotonic revision; absent on older JSON records and read as zero. */
+  revision?: number;
   controlState: RunControlState;
   previousState?: RunControlState;
   createdAt: string;

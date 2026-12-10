@@ -1,22 +1,23 @@
-import { randomUUID } from "node:crypto";
-
 import {
   executeWithEnforcement,
   EnforcementBlockedError,
 } from "../../security/permissions/enforced-execution.js";
 import { defaultApprovalService } from "../../security/approvals/approval-service.js";
+import type { ApprovalRequest } from "../../security/approvals/approval-types.js";
 import { emitEvent } from "../../attribution/attribution-tracker.js";
 import { appendSystemEvent } from "../../core/events/event-ledger.js";
 import { incrementMetric } from "../../core/observability/metrics-store.js";
 
-import type { ControlAction, RunControlState } from "./run-control-types.js";
-import { APPROVAL_REQUIRED_ACTIONS, ACTION_RISK } from "./run-control-types.js";
-import { getControlRun, updateControlState, isValidTransition } from "./run-control-store.js";
+import type { ControlAction, ControlRunRecord, RunControlState } from "./run-control-types.js";
+import { ACTION_RISK } from "./run-control-types.js";
+import { getControlRun, updateControlStateIfCurrent, isValidTransition } from "./run-control-store.js";
 import { logAuditEvent } from "./run-audit-log.js";
 import type { ControlActionContext } from "./control-context.js";
 import { defaultContext } from "./control-context.js";
 
 export type { ControlActionContext };
+
+export type ControlActionReceiptContext = ControlActionContext & { approvalId?: string };
 
 export interface ControlActionResult {
   success: boolean;
@@ -47,27 +48,71 @@ function mapRiskToApprovalRisk(risk: "low" | "medium" | "high") {
   return risk === "high" ? ("high" as const) : risk === "medium" ? ("medium" as const) : ("low" as const);
 }
 
+function approvalTarget(record: ControlRunRecord): string {
+  return JSON.stringify([
+    "control-run",
+    record.runId,
+    record.agentId,
+    record.revision ?? 0,
+    record.createdAt,
+    record.controlState,
+    record.previousState ?? null,
+    record.updatedAt,
+    record.metadata?.["lastControlApprovalId"] ?? null,
+  ]);
+}
+
+function approvalReason(action: ControlAction, runId: string, reason?: string): string {
+  return `Control plane action '${action}' on run ${runId}${reason ? `: ${reason}` : ""}`;
+}
+
+function receiptMatches(
+  receipt: ApprovalRequest | null,
+  target: string,
+  runId: string,
+  action: ControlAction,
+  ctx: ControlActionReceiptContext,
+  risk: "low" | "medium" | "high",
+  reason?: string,
+): receipt is ApprovalRequest {
+  return receipt !== null
+    && receipt.status === "approved"
+    && Boolean(receipt.approvedBy)
+    && Number.isFinite(Date.parse(receipt.expiresAt))
+    && Date.parse(receipt.expiresAt) > Date.now()
+    && receipt.target === target
+    && receipt.command === action
+    && receipt.clientId === (ctx.tenantId ?? null)
+    && receipt.environment === ctx.environment
+    && receipt.requestedByAgentId === ctx.agentId
+    && receipt.permissionLevel === ctx.permissionLevel
+    && receipt.actionCategory === riskToActionCategory(risk)
+    && receipt.risk === mapRiskToApprovalRisk(risk)
+    && receipt.reason === approvalReason(action, runId, reason);
+}
+
 /**
  * Primary entry point — all control actions MUST go through here.
  * Enforces: state validity → tenant check → security enforcement → approval gate → execution → audit → attribution
  *
- * Backward-compatible: accepts legacy (runId, action, performedBy: string, reason?, approvalGranted?: boolean)
- * or new     (runId, action, context: ControlActionContext, reason?)
+ * Legacy approvalGranted is accepted only to reject it; an approved,
+ * target-bound receipt is required for every state-changing control action.
  */
 export async function executeControlAction(
   runId: string,
   action: ControlAction,
-  contextOrPerformedBy: ControlActionContext | string,
+  contextOrPerformedBy: ControlActionReceiptContext | string,
   reason?: string,
-  _legacyApprovalGranted?: boolean,
+  legacyApprovalOrId?: boolean | string,
 ): Promise<ControlActionResult> {
-  // Normalize: support legacy (runId, action, "string", reason, approvalGranted) signature
-  const ctx: ControlActionContext =
+  if (legacyApprovalOrId === true) {
+    return { success: false, blocked: true, error: "approvalGranted is not an approval receipt" };
+  }
+  const ctx: ControlActionReceiptContext =
     typeof contextOrPerformedBy === "string"
       ? {
           ...defaultContext(contextOrPerformedBy),
-          // If legacy approvalGranted=true, treat as system to bypass approval gate
-          ...(_legacyApprovalGranted ? { performedBy: "system", agentId: "system" } : {}),
+          ...(typeof legacyApprovalOrId === "string" ? { approvalId: legacyApprovalOrId } : {}),
         }
       : contextOrPerformedBy;
 
@@ -78,6 +123,14 @@ export async function executeControlAction(
   const record = getControlRun(runId);
   if (!record) {
     return { success: false, error: `Run not found: ${runId}` };
+  }
+
+  // A caller-supplied tenant must match the tenant already bound to the run.
+  // Never assign ownership to an unbound run during an approval request.
+  const runTenantId = record.metadata?.["tenantId"];
+  if ((runTenantId !== undefined || tenantId !== undefined)
+    && (typeof runTenantId !== "string" || runTenantId !== tenantId)) {
+    return { success: false, blocked: true, error: "Run tenant does not match control actor" };
   }
 
   // 2. Tenant gate — require tenantId for medium/high risk in non-local environments
@@ -97,8 +150,18 @@ export async function executeControlAction(
     return { success: false, error: `tenantId required for ${risk} actions` };
   }
 
-  // 3. Approval gate — checked before state validation so requiresApproval is always surfaced
-  if (APPROVAL_REQUIRED_ACTIONS.includes(action) && performedBy !== "system") {
+  // 3. Every state-changing action requires a receipt bound to this run revision.
+  // The caller's performedBy string, including "system", never grants approval.
+  const target = approvalTarget(record);
+  let approvedReceipt: ApprovalRequest | null = null;
+  if (action !== "inspect" && ctx.approvalId !== undefined) {
+    const candidate = await defaultApprovalService.getApprovalById(ctx.approvalId);
+    if (!receiptMatches(candidate, target, runId, action, ctx, risk, reason)) {
+      return { success: false, blocked: true, error: "Approval receipt is invalid for this control action" };
+    }
+    approvedReceipt = candidate;
+  }
+  if (action !== "inspect" && approvedReceipt === null) {
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const approvalReq = await defaultApprovalService.createApprovalRequest({
       approvalType: "mcp_privileged_tool_call",
@@ -106,9 +169,9 @@ export async function executeControlAction(
       permissionLevel,
       actionCategory: riskToActionCategory(risk),
       risk: mapRiskToApprovalRisk(risk),
-      reason: `Control plane action '${action}' on run ${runId}${reason ? `: ${reason}` : ""}`,
+      reason: approvalReason(action, runId, reason),
       expiresAt,
-      target: runId,
+      target,
       command: action,
       ...(tenantId !== undefined ? { clientId: tenantId } : {}),
       environment: environment,
@@ -161,7 +224,7 @@ export async function executeControlAction(
   // 5. Security enforcement via executeWithEnforcement
   const enforcementRequest = {
     agentId,
-    actionType: "control_plane_action",
+    actionType: action === "inspect" ? "read" : "control_plane_action",
     command: action,
     target: runId,
     ...(tenantId !== undefined ? { clientId: tenantId } : {}),
@@ -170,9 +233,11 @@ export async function executeControlAction(
   const enforcementContext = {
     permissionLevel,
     environment: environment,
+    ...(approvedReceipt !== null ? {
+      approval: { approved: true, expiresAt: approvedReceipt.expiresAt },
+      approvalId: approvedReceipt.approvalId,
+    } : {}),
   };
-
-  let enforcementAuditId: string = randomUUID();
 
   try {
     const enforcementResult = await executeWithEnforcement(
@@ -185,41 +250,13 @@ export async function executeControlAction(
     );
 
     if (enforcementResult.status === "approval_required") {
-      // Enforcement layer itself requires approval — check if action also needs one
-      const needsApproval = APPROVAL_REQUIRED_ACTIONS.includes(action) && performedBy !== "system";
-
-      if (needsApproval) {
-        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-        const approvalReq = await defaultApprovalService.createApprovalRequest({
-          approvalType: "mcp_privileged_tool_call",
-          requestedByAgentId: agentId,
-          permissionLevel,
-          actionCategory: riskToActionCategory(risk),
-          risk: mapRiskToApprovalRisk(risk),
-          reason: `Control plane action '${action}' on run ${runId}${reason ? `: ${reason}` : ""}`,
-          expiresAt,
-          target: runId,
-          command: action,
-          ...(tenantId !== undefined ? { clientId: tenantId } : {}),
-          ...(enforcementResult.enforcement.auditId ? { auditId: enforcementResult.enforcement.auditId } : {}),
-          environment: environment,
-        });
-
-        logAuditEvent({
-          runId, agentId, action,
-          fromState: record.controlState, toState: record.controlState,
-          performedBy, decision: "approval_required", risk,
-          ...(tenantId !== undefined ? { tenantId } : {}),
-          approvalId: approvalReq.approvalId,
-          enforcementResult: enforcementResult.enforcement.reason,
-        });
-
-        return { success: false, requiresApproval: true, approvalId: approvalReq.approvalId };
-      }
-
-      enforcementAuditId = enforcementResult.enforcement.auditId;
-    } else {
-      enforcementAuditId = enforcementResult.enforcement.auditId;
+      return {
+        success: false,
+        requiresApproval: true,
+        ...(enforcementResult.enforcement.approvalId !== undefined
+          ? { approvalId: enforcementResult.enforcement.approvalId }
+          : {}),
+      };
     }
   } catch (err) {
     if (err instanceof EnforcementBlockedError) {
@@ -261,19 +298,47 @@ export async function executeControlAction(
   }
 
   const targetState = ACTION_TRANSITIONS[action]!;
+  if (approvedReceipt !== null) {
+    const currentReceipt = await defaultApprovalService.getApprovalById(approvedReceipt.approvalId);
+    if (!receiptMatches(currentReceipt, target, runId, action, ctx, risk, reason)) {
+      return { success: false, blocked: true, error: "Approval receipt changed before control action" };
+    }
+  }
+  const currentRecord = getControlRun(runId);
+  if (!currentRecord || approvalTarget(currentRecord) !== target) {
+    return { success: false, blocked: true, error: "Run changed while approval was checked" };
+  }
   const meta: Record<string, unknown> = {};
   if (reason !== undefined) meta["reason"] = reason;
   if (action === "approve") meta["approvedBy"] = performedBy;
   if (action === "cancel") meta["cancelledBy"] = performedBy;
   if (tenantId !== undefined) meta["tenantId"] = tenantId;
+  if (approvedReceipt !== null) meta["lastControlApprovalId"] = approvedReceipt.approvalId;
 
-  const updated = updateControlState(runId, targetState, meta);
+  const committed = updateControlStateIfCurrent(runId, currentRecord, targetState, meta, () =>
+    approvedReceipt !== null
+    && receiptMatches(
+      defaultApprovalService.getApprovalByIdSync(approvedReceipt.approvalId),
+      target, runId, action, ctx, risk, reason,
+    ),
+  );
+  if (committed.status !== "updated") {
+    return {
+      success: false,
+      blocked: true,
+      error: committed.status === "stale_run"
+        ? "Run changed while approval was checked"
+        : "Approval receipt changed before control action",
+    };
+  }
+  const updated = committed.record;
 
   logAuditEvent({
     runId, agentId, action,
     fromState: record.controlState, toState: targetState,
     performedBy, decision: "allow", risk,
     ...(tenantId !== undefined ? { tenantId } : {}),
+    ...(approvedReceipt !== null ? { approvalId: approvedReceipt.approvalId } : {}),
     ...(Object.keys(meta).length > 0 ? { metadata: meta } : {}),
   });
 

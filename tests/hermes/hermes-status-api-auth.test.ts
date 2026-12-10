@@ -9,6 +9,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startHermesApi, stopHermesApi } from "../../src/hermes/hermes-status-api.js";
+import { createControlRun, getControlRun, updateControlState } from "../../src/control-plane/run-registry/run-control-store.js";
+import { getAuditEvents } from "../../src/control-plane/run-registry/run-audit-log.js";
+import { defaultApprovalService } from "../../src/security/approvals/approval-service.js";
+import { randomUUID } from "node:crypto";
 
 const PORT = 17420;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -84,6 +88,55 @@ describe("hermes status API auth gate", () => {
       headers: { Authorization: "Bearer change-me" },
     });
     expect(res.status).toBe(503);
+  });
+});
+
+describe("hermes control action identity and approval", () => {
+  function runningRun(): string {
+    const runId = `http-approval-${randomUUID()}`;
+    createControlRun(runId, "test-agent");
+    updateControlState(runId, "planning");
+    updateControlState(runId, "running");
+    return runId;
+  }
+
+  async function postAction(runId: string, body: Record<string, unknown>): Promise<Response> {
+    return fetch(`${BASE}/control/runs/${runId}/action`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${KEY}` },
+      body: JSON.stringify(body),
+    });
+  }
+
+  it("rejects caller-supplied system identity, approval flag, and tenant identity", async () => {
+    start({ HERMES_STATUS_API_KEY: KEY });
+    const runId = runningRun();
+    for (const claim of [{ actorType: "system" }, { approvalGranted: true }, { tenantId: "tenant-a" }]) {
+      const res = await postAction(runId, { action: "cancel", ...claim });
+      expect(res.status).toBe(400);
+    }
+    expect(getControlRun(runId)?.controlState).toBe("running");
+  });
+
+  it("uses the authenticated service actor and only accepts a matching approved receipt", async () => {
+    start({ HERMES_STATUS_API_KEY: KEY });
+    const runId = runningRun();
+    const pending = await postAction(runId, { action: "cancel", actor: "untrusted-user" });
+    expect(pending.status).toBe(403);
+    const data = await pending.json() as { approvalId: string; requiresApproval: boolean };
+    expect(data.requiresApproval).toBe(true);
+    const approval = await defaultApprovalService.getApprovalById(data.approvalId);
+    expect(approval?.requestedByAgentId).toBe("hermes-status-api");
+    expect(getAuditEvents(runId).at(-1)?.performedBy).toBe("hermes-status-api");
+
+    const beforeApproval = await postAction(runId, { action: "cancel", approvalId: data.approvalId });
+    expect(beforeApproval.status).toBe(403);
+    await defaultApprovalService.approvePendingRequest({
+      approvalId: data.approvalId, actorId: "test-operator", channel: "manual",
+    });
+    const applied = await postAction(runId, { action: "cancel", approvalId: data.approvalId });
+    expect(applied.status).toBe(200);
+    expect(getControlRun(runId)?.controlState).toBe("cancelled");
   });
 });
 
