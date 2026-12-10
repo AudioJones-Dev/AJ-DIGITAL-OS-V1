@@ -117,6 +117,14 @@ export async function executeControlAction(
     return { success: false, error: `Run not found: ${runId}` };
   }
 
+  // A caller-supplied tenant must match the tenant already bound to the run.
+  // Never assign ownership to an unbound run during an approval request.
+  const runTenantId = record.metadata?.["tenantId"];
+  if ((runTenantId !== undefined || tenantId !== undefined)
+    && (typeof runTenantId !== "string" || runTenantId !== tenantId)) {
+    return { success: false, blocked: true, error: "Run tenant does not match control actor" };
+  }
+
   // 2. Tenant gate — require tenantId for medium/high risk in non-local environments
   if (risk !== "low" && !tenantId && environment !== "local" && environment !== "dev") {
     logAuditEvent({
@@ -282,6 +290,12 @@ export async function executeControlAction(
   }
 
   const targetState = ACTION_TRANSITIONS[action]!;
+  if (approvedReceipt !== null) {
+    const currentReceipt = await defaultApprovalService.getApprovalById(approvedReceipt.approvalId);
+    if (!receiptMatches(currentReceipt, target, action, ctx, risk)) {
+      return { success: false, blocked: true, error: "Approval receipt changed before control action" };
+    }
+  }
   const currentRecord = getControlRun(runId);
   if (!currentRecord || approvalTarget(currentRecord) !== target) {
     return { success: false, blocked: true, error: "Run changed while approval was checked" };

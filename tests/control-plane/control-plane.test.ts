@@ -406,7 +406,7 @@ describe("enforcement integration", () => {
     createControlRun("receipt-tenant-run", "publisher-agent");
     updateControlState("receipt-tenant-run", "planning");
     updateControlState("receipt-tenant-run", "running");
-    updateControlState("receipt-tenant-run", "failed");
+    updateControlState("receipt-tenant-run", "failed", { tenantId: "tenant-a" });
     const ctx: ControlActionContext = {
       agentId: "hermes-status-api", permissionLevel: 2, environment: "local",
       performedBy: "hermes-status-api", tenantId: "tenant-a",
@@ -424,6 +424,58 @@ describe("enforcement integration", () => {
       ...ctx, approvalId: pending.approvalId,
     });
     expect(expired.blocked).toBe(true);
+  });
+
+  it("rejects a tenant receipt when the target run belongs to another tenant", async () => {
+    createControlRun("other-tenant-run", "publisher-agent");
+    updateControlState("other-tenant-run", "planning");
+    updateControlState("other-tenant-run", "running");
+    updateControlState("other-tenant-run", "failed", { tenantId: "tenant-b" });
+    const ctx: ControlActionContext = {
+      agentId: "hermes-status-api", permissionLevel: 2, environment: "local",
+      performedBy: "hermes-status-api", tenantId: "tenant-a",
+    };
+    const mismatched = await executeControlAction("other-tenant-run", "rerun", ctx);
+    expect(mismatched.blocked).toBe(true);
+    expect(mismatched.approvalId).toBeUndefined();
+    expect(getControlRun("other-tenant-run")?.controlState).toBe("failed");
+
+    const missingTenant = await executeControlAction("other-tenant-run", "rerun", {
+      ...ctx, tenantId: undefined,
+    });
+    expect(missingTenant.blocked).toBe(true);
+  });
+
+  it("rechecks approval status after enforcement before changing the run", async () => {
+    createControlRun("receipt-revoked-run", "publisher-agent");
+    updateControlState("receipt-revoked-run", "planning");
+    updateControlState("receipt-revoked-run", "running");
+    updateControlState("receipt-revoked-run", "failed");
+    const pending = await executeControlAction("receipt-revoked-run", "rerun", "admin");
+    await defaultApprovalService.approvePendingRequest({
+      approvalId: pending.approvalId!, actorId: "test-operator", channel: "manual",
+    });
+
+    const getApproval = defaultApprovalService.getApprovalById.bind(defaultApprovalService);
+    let reads = 0;
+    const spy = vi.spyOn(defaultApprovalService, "getApprovalById").mockImplementation(async (id) => {
+      reads += 1;
+      if (reads === 2) {
+        await defaultApprovalService.cancelApproval({
+          approvalId: id, actorId: "test-operator", channel: "manual",
+        });
+      }
+      return getApproval(id);
+    });
+    try {
+      const result = await executeControlAction("receipt-revoked-run", "rerun", "admin", undefined, pending.approvalId);
+      expect(result.blocked).toBe(true);
+      expect(result.error).toContain("Approval receipt changed");
+      expect(reads).toBe(2);
+      expect(getControlRun("receipt-revoked-run")?.controlState).toBe("failed");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("audit log records decision=block on invalid state transition", async () => {
