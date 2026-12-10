@@ -19,6 +19,7 @@ import {
 } from "../../src/control-plane/run-registry/run-control-store.js";
 
 import { executeControlAction } from "../../src/control-plane/run-registry/control-actions.js";
+import { defaultApprovalService } from "../../src/security/approvals/approval-service.js";
 import type { ControlActionContext } from "../../src/control-plane/run-registry/control-context.js";
 import { logAuditEvent, getAuditEvents } from "../../src/control-plane/run-registry/run-audit-log.js";
 
@@ -29,6 +30,23 @@ import {
 
 import { evaluateMAP, filterMAPCompliant, getMAPStats } from "../../src/attribution/map-validator.js";
 import type { AttributionEvent } from "../../src/attribution/attribution-types.js";
+
+async function executeWithApprovedReceipt(
+  runId: string,
+  action: Parameters<typeof executeControlAction>[1],
+  actor: string,
+  reason?: string,
+) {
+  const pending = await executeControlAction(runId, action, actor, reason);
+  expect(pending.requiresApproval).toBe(true);
+  expect(pending.approvalId).toBeTruthy();
+  await defaultApprovalService.approvePendingRequest({
+    approvalId: pending.approvalId!,
+    actorId: "test-operator",
+    channel: "manual",
+  });
+  return executeControlAction(runId, action, actor, reason, pending.approvalId);
+}
 
 // ── State machine: isValidTransition ─────────────────────────────────────
 describe("isValidTransition", () => {
@@ -122,7 +140,7 @@ describe("executeControlAction", () => {
     createControlRun("approve-run", "publisher-agent");
     updateControlState("approve-run", "planning");
     updateControlState("approve-run", "waiting_for_approval");
-    const result = await executeControlAction("approve-run", "approve", "admin", undefined, true);
+    const result = await executeWithApprovedReceipt("approve-run", "approve", "admin");
     expect(result.success).toBe(true);
     expect(result.newState).toBe("running");
   });
@@ -131,7 +149,7 @@ describe("executeControlAction", () => {
     createControlRun("reject-run", "publisher-agent");
     updateControlState("reject-run", "planning");
     updateControlState("reject-run", "waiting_for_approval");
-    const result = await executeControlAction("reject-run", "reject", "admin", "policy violation", true);
+    const result = await executeWithApprovedReceipt("reject-run", "reject", "admin", "policy violation");
     expect(result.success).toBe(true);
     expect(result.newState).toBe("failed");
   });
@@ -140,7 +158,7 @@ describe("executeControlAction", () => {
     createControlRun("cancel-run", "publisher-agent");
     updateControlState("cancel-run", "planning");
     updateControlState("cancel-run", "running");
-    const result = await executeControlAction("cancel-run", "cancel", "admin", "user request", true);
+    const result = await executeWithApprovedReceipt("cancel-run", "cancel", "admin", "user request");
     expect(result.success).toBe(true);
     expect(result.newState).toBe("cancelled");
   });
@@ -150,7 +168,7 @@ describe("executeControlAction", () => {
     updateControlState("rerun-run", "planning");
     updateControlState("rerun-run", "running");
     updateControlState("rerun-run", "failed");
-    const result = await executeControlAction("rerun-run", "rerun", "admin", undefined, true);
+    const result = await executeWithApprovedReceipt("rerun-run", "rerun", "admin");
     expect(result.success).toBe(true);
     expect(result.newState).toBe("queued");
   });
@@ -175,7 +193,7 @@ describe("executeControlAction", () => {
     updateControlState("terminal-run", "planning");
     updateControlState("terminal-run", "running");
     updateControlState("terminal-run", "completed");
-    const result = await executeControlAction("terminal-run", "approve", "admin", undefined, true);
+    const result = await executeWithApprovedReceipt("terminal-run", "approve", "admin");
     expect(result.success).toBe(false);
     expect(result.error).toContain("Cannot transition");
   });
@@ -319,7 +337,7 @@ describe("enforcement integration", () => {
     updateControlState("enf-invalid-run", "running");
     updateControlState("enf-invalid-run", "completed");
     // completed is a terminal state — approve (→ running) must be rejected
-    const result = await executeControlAction("enf-invalid-run", "approve", "admin", undefined, true);
+    const result = await executeWithApprovedReceipt("enf-invalid-run", "approve", "admin");
     expect(result.success).toBe(false);
     expect(result.error).toContain("Cannot transition");
   });
@@ -351,16 +369,61 @@ describe("enforcement integration", () => {
     expect(result.error).toContain("tenantId required");
   });
 
-  it("system actor bypasses approval requirement for APPROVAL_REQUIRED_ACTIONS", async () => {
+  it("legacy grant and system actor cannot bypass approval", async () => {
     createControlRun("enf-sys-run", "publisher-agent");
     updateControlState("enf-sys-run", "planning");
     updateControlState("enf-sys-run", "running");
     updateControlState("enf-sys-run", "failed");
-    // rerun is in APPROVAL_REQUIRED_ACTIONS; system actor (_legacyApprovalGranted=true) bypasses
-    const result = await executeControlAction("enf-sys-run", "rerun", "admin", undefined, true);
-    expect(result.success).toBe(true);
-    expect(result.requiresApproval).toBeUndefined();
-    expect(result.newState).toBe("queued");
+    const legacy = await executeControlAction("enf-sys-run", "rerun", "admin", undefined, true);
+    expect(legacy.success).toBe(false);
+    expect(legacy.blocked).toBe(true);
+    const system = await executeControlAction("enf-sys-run", "rerun", "system");
+    expect(system.success).toBe(false);
+    expect(system.requiresApproval).toBe(true);
+    expect(getControlRun("enf-sys-run")?.controlState).toBe("failed");
+  });
+
+  it("rejects an approved receipt for a different action or changed run revision", async () => {
+    createControlRun("receipt-target-run", "publisher-agent");
+    updateControlState("receipt-target-run", "planning");
+    updateControlState("receipt-target-run", "running");
+    updateControlState("receipt-target-run", "failed");
+    const pending = await executeControlAction("receipt-target-run", "rerun", "admin");
+    await defaultApprovalService.approvePendingRequest({
+      approvalId: pending.approvalId!, actorId: "test-operator", channel: "manual",
+    });
+    const wrongAction = await executeControlAction("receipt-target-run", "cancel", "admin", undefined, pending.approvalId);
+    expect(wrongAction.blocked).toBe(true);
+
+    vi.advanceTimersByTime(1);
+    updateControlState("receipt-target-run", "failed");
+    const staleTarget = await executeControlAction("receipt-target-run", "rerun", "admin", undefined, pending.approvalId);
+    expect(staleTarget.blocked).toBe(true);
+    expect(getControlRun("receipt-target-run")?.controlState).toBe("failed");
+  });
+
+  it("rejects an expired or wrong-tenant approval receipt", async () => {
+    createControlRun("receipt-tenant-run", "publisher-agent");
+    updateControlState("receipt-tenant-run", "planning");
+    updateControlState("receipt-tenant-run", "running");
+    updateControlState("receipt-tenant-run", "failed");
+    const ctx: ControlActionContext = {
+      agentId: "hermes-status-api", permissionLevel: 2, environment: "local",
+      performedBy: "hermes-status-api", tenantId: "tenant-a",
+    };
+    const pending = await executeControlAction("receipt-tenant-run", "rerun", ctx);
+    await defaultApprovalService.approvePendingRequest({
+      approvalId: pending.approvalId!, actorId: "test-operator", channel: "manual",
+    });
+    const wrongTenant = await executeControlAction("receipt-tenant-run", "rerun", {
+      ...ctx, tenantId: "tenant-b", approvalId: pending.approvalId,
+    });
+    expect(wrongTenant.blocked).toBe(true);
+    vi.advanceTimersByTime(25 * 60 * 60 * 1000);
+    const expired = await executeControlAction("receipt-tenant-run", "rerun", {
+      ...ctx, approvalId: pending.approvalId,
+    });
+    expect(expired.blocked).toBe(true);
   });
 
   it("audit log records decision=block on invalid state transition", async () => {
@@ -368,7 +431,7 @@ describe("enforcement integration", () => {
     updateControlState("enf-audit-run", "planning");
     updateControlState("enf-audit-run", "running");
     updateControlState("enf-audit-run", "completed");
-    await executeControlAction("enf-audit-run", "approve", "admin", undefined, true);
+    await executeWithApprovedReceipt("enf-audit-run", "approve", "admin");
     const events = getAuditEvents("enf-audit-run");
     const blocked = events.find((e) => e.action === "approve" && e.decision === "block");
     expect(blocked).toBeDefined();
@@ -379,8 +442,8 @@ describe("enforcement integration", () => {
     createControlRun("enf-map-run", "publisher-agent");
     updateControlState("enf-map-run", "planning");
     updateControlState("enf-map-run", "waiting_for_approval");
-    // approve is not in APPROVAL_REQUIRED_ACTIONS; system actor executes directly
-    const result = await executeControlAction("enf-map-run", "approve", "admin", undefined, true);
+    // Every state-changing action now needs a receipt, including approve.
+    const result = await executeWithApprovedReceipt("enf-map-run", "approve", "admin");
     // attribution is fire-and-forget; verify it never throws and action succeeds
     expect(result.success).toBe(true);
     expect(result.newState).toBe("running");
