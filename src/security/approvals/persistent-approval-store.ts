@@ -63,9 +63,6 @@ export class PersistentApprovalStore implements ApprovalStore {
         if (!mayChangeStatus(current, request.status)) {
           throw new Error("Approval status changed before update");
         }
-        if (current.status === request.status && JSON.stringify(current) !== JSON.stringify(request)) {
-          throw new Error("Approval revision changed before update");
-        }
       }
       data[request.approvalId] = request;
       writeJsonAtomicSync(this.filePath, data);

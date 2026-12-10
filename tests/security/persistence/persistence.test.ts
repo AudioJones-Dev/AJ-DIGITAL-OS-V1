@@ -114,6 +114,15 @@ describe("PersistentApprovalStore", () => {
     expect((await second.getById(pending.approvalId))?.status).toBe("cancelled");
   });
 
+  it("permits metadata reconciliation without changing an approved status", async () => {
+    const file = tmpFile("approvals-reconcile.json");
+    const store = new PersistentApprovalStore(file);
+    const approved = makeApproval({ status: "approved", approvedBy: "operator" });
+    await store.save(approved);
+    await store.save({ ...approved, target: "/reconciled" });
+    expect((await store.getById(approved.approvalId))?.target).toBe("/reconciled");
+  });
+
   it("handles corrupt file safely", async () => {
     const file = tmpFile("approvals-corrupt.json");
     await writeFile(file, "not-valid-json", "utf-8");
