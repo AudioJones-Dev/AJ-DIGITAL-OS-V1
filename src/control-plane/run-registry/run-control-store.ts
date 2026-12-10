@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolveRuntimePath } from "../../core/runtime-paths.js";
+import { withApprovalRunLock, writeJsonAtomicSync } from "../../security/approvals/approval-run-lock.js";
 import type { ControlRunRecord, RunControlState } from "./run-control-types.js";
 import { VALID_TRANSITIONS } from "./run-control-types.js";
 
@@ -16,31 +17,30 @@ function loadRecords(): ControlRunRecord[] {
   ensureDir();
   const path = storePath();
   if (!existsSync(path)) return [];
-  try {
-    return JSON.parse(readFileSync(path, "utf-8")) as ControlRunRecord[];
-  } catch {
-    return [];
-  }
+  const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+  if (!Array.isArray(parsed)) throw new Error("Control run store must contain a JSON array");
+  return parsed as ControlRunRecord[];
 }
 
 function saveRecords(records: ControlRunRecord[]): void {
   ensureDir();
-  writeFileSync(storePath(), JSON.stringify(records, null, 2), "utf-8");
+  writeJsonAtomicSync(storePath(), records);
 }
 
 export function createControlRun(runId: string, agentId: string): ControlRunRecord {
-  const records = loadRecords();
-  const now = new Date().toISOString();
-  const record: ControlRunRecord = {
-    runId,
-    agentId,
-    controlState: "queued",
-    createdAt: now,
-    updatedAt: now,
-  };
-  records.push(record);
-  saveRecords(records);
-  return record;
+  return withApprovalRunLock(() => {
+    const records = loadRecords();
+    if (records.some((record) => record.runId === runId)) {
+      throw new Error(`Run already exists: ${runId}`);
+    }
+    const now = new Date().toISOString();
+    const record: ControlRunRecord = {
+      runId, agentId, revision: 0, controlState: "queued", createdAt: now, updatedAt: now,
+    };
+    records.push(record);
+    saveRecords(records);
+    return record;
+  });
 }
 
 export function getControlRun(runId: string): ControlRunRecord | undefined {
@@ -52,25 +52,57 @@ export function updateControlState(
   newState: RunControlState,
   meta?: Record<string, unknown>,
 ): ControlRunRecord {
-  const records = loadRecords();
-  const idx = records.findIndex((r) => r.runId === runId);
-  if (idx === -1) throw new Error(`Run not found: ${runId}`);
+  return withApprovalRunLock(() => {
+    const records = loadRecords();
+    const idx = records.findIndex((r) => r.runId === runId);
+    if (idx === -1) throw new Error(`Run not found: ${runId}`);
+    const updated = nextRecord(records[idx]!, newState, meta);
+    records[idx] = updated;
+    saveRecords(records);
+    return updated;
+  });
+}
 
-  const record = records[idx]!;
-  const updated: ControlRunRecord = {
-    runId: record.runId,
-    agentId: record.agentId,
+function nextRecord(record: ControlRunRecord, newState: RunControlState, meta?: Record<string, unknown>): ControlRunRecord {
+  return {
+    ...record,
+    revision: (record.revision ?? 0) + 1,
     controlState: newState,
     previousState: record.controlState,
-    createdAt: record.createdAt,
     updatedAt: new Date().toISOString(),
     ...(meta?.["approvedBy"] !== undefined ? { approvedBy: String(meta["approvedBy"]) } : {}),
     ...(meta?.["cancelledBy"] !== undefined ? { cancelledBy: String(meta["cancelledBy"]) } : {}),
     ...(meta !== undefined ? { metadata: { ...record.metadata, ...meta } } : {}),
   };
-  records[idx] = updated;
-  saveRecords(records);
-  return updated;
+}
+
+export type GuardedTransitionResult =
+  | { status: "updated"; record: ControlRunRecord }
+  | { status: "stale_run" | "invalid_approval" };
+
+/**
+ * Checks the exact run revision and receipt under the same cross-process lock
+ * used by every run mutation and persistent approval write. The receipt use
+ * marker and new run revision are committed in one JSON replacement.
+ */
+export function updateControlStateIfCurrent(
+  runId: string,
+  expected: ControlRunRecord,
+  newState: RunControlState,
+  meta: Record<string, unknown>,
+  receiptIsCurrent: () => boolean,
+): GuardedTransitionResult {
+  return withApprovalRunLock(() => {
+    const records = loadRecords();
+    const idx = records.findIndex((r) => r.runId === runId);
+    const current = records[idx];
+    if (!current || JSON.stringify(current) !== JSON.stringify(expected)) return { status: "stale_run" };
+    if (!receiptIsCurrent()) return { status: "invalid_approval" };
+    const updated = nextRecord(current, newState, meta);
+    records[idx] = updated;
+    saveRecords(records);
+    return { status: "updated", record: updated };
+  });
 }
 
 export function listControlRuns(filter?: {

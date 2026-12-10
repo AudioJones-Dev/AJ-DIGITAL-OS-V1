@@ -92,6 +92,28 @@ describe("PersistentApprovalStore", () => {
     expect(loaded?.status).toBe("approved");
   });
 
+  it("observes another store instance's status change after an earlier read", async () => {
+    const file = tmpFile("approvals-fresh.json");
+    const first = new PersistentApprovalStore(file);
+    const second = new PersistentApprovalStore(file);
+    await first.save(makeApproval({ status: "approved", approvedBy: "operator" }));
+    expect((await first.getById("approval-1"))?.status).toBe("approved");
+    await second.updateStatus("approval-1", "cancelled");
+    expect((await first.getById("approval-1"))?.status).toBe("cancelled");
+  });
+
+  it("cannot resurrect a cancelled approval from a stale worker copy", async () => {
+    const file = tmpFile("approvals-revoked.json");
+    const first = new PersistentApprovalStore(file);
+    const second = new PersistentApprovalStore(file);
+    const pending = makeApproval();
+    await first.save(pending);
+    await second.updateStatus(pending.approvalId, "cancelled");
+    await expect(first.save({ ...pending, status: "approved", approvedBy: "late-worker" }))
+      .rejects.toThrow("Approval status changed");
+    expect((await second.getById(pending.approvalId))?.status).toBe("cancelled");
+  });
+
   it("handles corrupt file safely", async () => {
     const file = tmpFile("approvals-corrupt.json");
     await writeFile(file, "not-valid-json", "utf-8");

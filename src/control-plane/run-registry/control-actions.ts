@@ -10,7 +10,7 @@ import { incrementMetric } from "../../core/observability/metrics-store.js";
 
 import type { ControlAction, ControlRunRecord, RunControlState } from "./run-control-types.js";
 import { ACTION_RISK } from "./run-control-types.js";
-import { getControlRun, updateControlState, isValidTransition } from "./run-control-store.js";
+import { getControlRun, updateControlStateIfCurrent, isValidTransition } from "./run-control-store.js";
 import { logAuditEvent } from "./run-audit-log.js";
 import type { ControlActionContext } from "./control-context.js";
 import { defaultContext } from "./control-context.js";
@@ -53,6 +53,7 @@ function approvalTarget(record: ControlRunRecord): string {
     "control-run",
     record.runId,
     record.agentId,
+    record.revision ?? 0,
     record.createdAt,
     record.controlState,
     record.previousState ?? null,
@@ -61,12 +62,18 @@ function approvalTarget(record: ControlRunRecord): string {
   ]);
 }
 
+function approvalReason(action: ControlAction, runId: string, reason?: string): string {
+  return `Control plane action '${action}' on run ${runId}${reason ? `: ${reason}` : ""}`;
+}
+
 function receiptMatches(
   receipt: ApprovalRequest | null,
   target: string,
+  runId: string,
   action: ControlAction,
   ctx: ControlActionReceiptContext,
   risk: "low" | "medium" | "high",
+  reason?: string,
 ): receipt is ApprovalRequest {
   return receipt !== null
     && receipt.status === "approved"
@@ -80,7 +87,8 @@ function receiptMatches(
     && receipt.requestedByAgentId === ctx.agentId
     && receipt.permissionLevel === ctx.permissionLevel
     && receipt.actionCategory === riskToActionCategory(risk)
-    && receipt.risk === mapRiskToApprovalRisk(risk);
+    && receipt.risk === mapRiskToApprovalRisk(risk)
+    && receipt.reason === approvalReason(action, runId, reason);
 }
 
 /**
@@ -148,7 +156,7 @@ export async function executeControlAction(
   let approvedReceipt: ApprovalRequest | null = null;
   if (action !== "inspect" && ctx.approvalId !== undefined) {
     const candidate = await defaultApprovalService.getApprovalById(ctx.approvalId);
-    if (!receiptMatches(candidate, target, action, ctx, risk)) {
+    if (!receiptMatches(candidate, target, runId, action, ctx, risk, reason)) {
       return { success: false, blocked: true, error: "Approval receipt is invalid for this control action" };
     }
     approvedReceipt = candidate;
@@ -161,7 +169,7 @@ export async function executeControlAction(
       permissionLevel,
       actionCategory: riskToActionCategory(risk),
       risk: mapRiskToApprovalRisk(risk),
-      reason: `Control plane action '${action}' on run ${runId}${reason ? `: ${reason}` : ""}`,
+      reason: approvalReason(action, runId, reason),
       expiresAt,
       target,
       command: action,
@@ -292,7 +300,7 @@ export async function executeControlAction(
   const targetState = ACTION_TRANSITIONS[action]!;
   if (approvedReceipt !== null) {
     const currentReceipt = await defaultApprovalService.getApprovalById(approvedReceipt.approvalId);
-    if (!receiptMatches(currentReceipt, target, action, ctx, risk)) {
+    if (!receiptMatches(currentReceipt, target, runId, action, ctx, risk, reason)) {
       return { success: false, blocked: true, error: "Approval receipt changed before control action" };
     }
   }
@@ -307,7 +315,23 @@ export async function executeControlAction(
   if (tenantId !== undefined) meta["tenantId"] = tenantId;
   if (approvedReceipt !== null) meta["lastControlApprovalId"] = approvedReceipt.approvalId;
 
-  const updated = updateControlState(runId, targetState, meta);
+  const committed = updateControlStateIfCurrent(runId, currentRecord, targetState, meta, () =>
+    approvedReceipt !== null
+    && receiptMatches(
+      defaultApprovalService.getApprovalByIdSync(approvedReceipt.approvalId),
+      target, runId, action, ctx, risk, reason,
+    ),
+  );
+  if (committed.status !== "updated") {
+    return {
+      success: false,
+      blocked: true,
+      error: committed.status === "stale_run"
+        ? "Run changed while approval was checked"
+        : "Approval receipt changed before control action",
+    };
+  }
+  const updated = committed.record;
 
   logAuditEvent({
     runId, agentId, action,

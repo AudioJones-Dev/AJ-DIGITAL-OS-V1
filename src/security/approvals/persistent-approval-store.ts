@@ -1,89 +1,96 @@
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { readJSON, writeJSON } from "../persistence/json-file-store.js";
-import type { ApprovalRequest, ApprovalState } from "./approval-types.js";
+import { withApprovalRunLock, writeJsonAtomicSync } from "./approval-run-lock.js";
 import type { ApprovalStore } from "./approval-store.js";
+import type { ApprovalRequest, ApprovalState } from "./approval-types.js";
 
 export const APPROVALS_STORE_PATH_ENV = "AJ_APPROVALS_STORE_PATH";
 
-// Resolved lazily so AJ_APPROVALS_STORE_PATH overrides (tests) apply
-// regardless of module import order.
 function defaultApprovalsPath(): string {
   const override = process.env[APPROVALS_STORE_PATH_ENV]?.trim();
-  if (override !== undefined && override.length > 0) {
-    return path.resolve(override);
-  }
+  if (override !== undefined && override.length > 0) return path.resolve(override);
   return path.resolve("data", "security", "approvals.json");
 }
 
 type ApprovalsData = Record<string, ApprovalRequest>;
 
-export class PersistentApprovalStore implements ApprovalStore {
-  private readonly explicitPath: string | undefined;
-  private cache: Map<string, ApprovalRequest> | null = null;
-
-  constructor(filePath?: string) {
-    this.explicitPath = filePath;
+function mayChangeStatus(current: ApprovalRequest, next: ApprovalState): boolean {
+  if (current.status === next) return true;
+  if (current.status === "pending") {
+    const expiry = Date.parse(current.expiresAt);
+    if (next === "approved" && (!Number.isFinite(expiry) || expiry <= Date.now())) return false;
+    return next === "approved" || next === "denied" || next === "expired" || next === "cancelled";
   }
+  return current.status === "approved" && (next === "cancelled" || next === "expired");
+}
+
+export class PersistentApprovalStore implements ApprovalStore {
+  constructor(private readonly explicitPath?: string) {}
 
   private get filePath(): string {
     return this.explicitPath ?? defaultApprovalsPath();
   }
 
-  private async load(): Promise<Map<string, ApprovalRequest>> {
-    if (this.cache !== null) return this.cache;
-
-    const data = await readJSON<ApprovalsData>(this.filePath, {
-      tolerateCorruption: true,
-    });
-
-    this.cache = new Map<string, ApprovalRequest>();
-    if (data && typeof data === "object") {
-      for (const [id, record] of Object.entries(data)) {
-        this.cache.set(id, record);
+  private loadFresh(tolerateCorruption: boolean): ApprovalsData | null {
+    if (!existsSync(this.filePath)) return {};
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(this.filePath, "utf-8"));
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Approval store must contain a JSON object");
       }
+      return parsed as ApprovalsData;
+    } catch (error) {
+      if (tolerateCorruption) return null;
+      throw new Error(`Approval store cannot be updated: ${String(error)}`);
     }
-
-    return this.cache;
   }
 
-  private async persist(): Promise<void> {
-    const map = await this.load();
-    const obj: ApprovalsData = {};
-    for (const [id, record] of map.entries()) {
-      obj[id] = record;
-    }
-    await writeJSON(this.filePath, obj);
+  /** Reads disk on every call so another worker's revocation is visible. */
+  getByIdSync(approvalId: string): ApprovalRequest | null {
+    return this.loadFresh(true)?.[approvalId] ?? null;
   }
 
   async getById(approvalId: string): Promise<ApprovalRequest | null> {
-    const map = await this.load();
-    return map.get(approvalId) ?? null;
+    return this.getByIdSync(approvalId);
   }
 
   async save(request: ApprovalRequest): Promise<void> {
-    const map = await this.load();
-    map.set(request.approvalId, request);
-    await this.persist();
+    withApprovalRunLock(() => {
+      const data = this.loadFresh(false)!;
+      const current = data[request.approvalId];
+      if (current) {
+        if (!mayChangeStatus(current, request.status)) {
+          throw new Error("Approval status changed before update");
+        }
+        if (current.status === request.status && JSON.stringify(current) !== JSON.stringify(request)) {
+          throw new Error("Approval revision changed before update");
+        }
+      }
+      data[request.approvalId] = request;
+      writeJsonAtomicSync(this.filePath, data);
+    });
   }
 
   async updateStatus(approvalId: string, status: ApprovalState): Promise<ApprovalRequest | null> {
-    const map = await this.load();
-    const existing = map.get(approvalId);
-    if (!existing) return null;
-    const updated: ApprovalRequest = { ...existing, status };
-    map.set(approvalId, updated);
-    await this.persist();
-    return updated;
+    return withApprovalRunLock(() => {
+      const data = this.loadFresh(false)!;
+      const existing = data[approvalId];
+      if (!existing) return null;
+      if (!mayChangeStatus(existing, status)) throw new Error("Approval status changed before update");
+      if (existing.status === status) return existing;
+      const updated: ApprovalRequest = { ...existing, status };
+      data[approvalId] = updated;
+      writeJsonAtomicSync(this.filePath, data);
+      return updated;
+    });
   }
 
   async list(): Promise<ApprovalRequest[]> {
-    const map = await this.load();
-    return [...map.values()];
+    return Object.values(this.loadFresh(true) ?? {});
   }
 
   async listByStatus(status: ApprovalState): Promise<ApprovalRequest[]> {
-    const map = await this.load();
-    return [...map.values()].filter((item) => item.status === status);
+    return (await this.list()).filter((item) => item.status === status);
   }
 }

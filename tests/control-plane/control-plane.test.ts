@@ -15,6 +15,7 @@ import {
   createControlRun,
   getControlRun,
   updateControlState,
+  updateControlStateIfCurrent,
   listControlRuns,
 } from "../../src/control-plane/run-registry/run-control-store.js";
 
@@ -476,6 +477,65 @@ describe("enforcement integration", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("consumes a receipt once when concurrent callers target the same run revision", async () => {
+    createControlRun("receipt-once-run", "publisher-agent");
+    updateControlState("receipt-once-run", "planning");
+    updateControlState("receipt-once-run", "running");
+    updateControlState("receipt-once-run", "failed");
+    const pending = await executeControlAction("receipt-once-run", "rerun", "admin", "retry approved case");
+    await defaultApprovalService.approvePendingRequest({
+      approvalId: pending.approvalId!, actorId: "test-operator", channel: "manual",
+    });
+
+    const results = await Promise.all([
+      executeControlAction("receipt-once-run", "rerun", "admin", "retry approved case", pending.approvalId),
+      executeControlAction("receipt-once-run", "rerun", "admin", "retry approved case", pending.approvalId),
+    ]);
+    expect(results.filter((result) => result.success)).toHaveLength(1);
+    expect(results.filter((result) => result.blocked)).toHaveLength(1);
+    expect(getControlRun("receipt-once-run")?.controlState).toBe("queued");
+    expect(getControlRun("receipt-once-run")?.metadata?.["lastControlApprovalId"]).toBe(pending.approvalId);
+  });
+
+  it("rejects a receipt when the execution reason differs from the approved reason", async () => {
+    createControlRun("receipt-reason-run", "publisher-agent");
+    updateControlState("receipt-reason-run", "planning");
+    updateControlState("receipt-reason-run", "running");
+    updateControlState("receipt-reason-run", "failed");
+    const pending = await executeControlAction("receipt-reason-run", "rerun", "admin", "reviewed retry");
+    await defaultApprovalService.approvePendingRequest({
+      approvalId: pending.approvalId!, actorId: "test-operator", channel: "manual",
+    });
+    const changed = await executeControlAction("receipt-reason-run", "rerun", "admin", "different retry", pending.approvalId);
+    expect(changed.blocked).toBe(true);
+    expect(getControlRun("receipt-reason-run")?.controlState).toBe("failed");
+  });
+
+  it("preserves tenant ownership and increments revisions across direct state updates", () => {
+    createControlRun("revision-run", "publisher-agent");
+    const bound = updateControlState("revision-run", "planning", { tenantId: "tenant-a" });
+    const later = updateControlState("revision-run", "running");
+    expect(later.revision).toBe((bound.revision ?? 0) + 1);
+    expect(later.metadata?.["tenantId"]).toBe("tenant-a");
+  });
+
+  it("rejects a duplicate run identity", () => {
+    createControlRun("duplicate-run", "publisher-agent");
+    expect(() => createControlRun("duplicate-run", "other-agent")).toThrow("Run already exists");
+    expect(listControlRuns().filter((record) => record.runId === "duplicate-run")).toHaveLength(1);
+  });
+
+  it("refuses a state transition when a concurrent writer advanced the run revision", () => {
+    createControlRun("stale-revision-run", "publisher-agent");
+    const expected = updateControlState("stale-revision-run", "planning");
+    updateControlState("stale-revision-run", "running");
+    const result = updateControlStateIfCurrent(
+      "stale-revision-run", expected, "cancelled", { lastControlApprovalId: "approved-on-old-revision" }, () => true,
+    );
+    expect(result.status).toBe("stale_run");
+    expect(getControlRun("stale-revision-run")?.controlState).toBe("running");
   });
 
   it("audit log records decision=block on invalid state transition", async () => {

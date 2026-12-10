@@ -24,6 +24,12 @@ function requireEnvironment(input: CreateApprovalInput): "local" | "dev" | "stag
 export class ApprovalService {
   constructor(private readonly store: ApprovalStore = new PersistentApprovalStore()) {}
 
+  /** Fresh, synchronous read for the locked control-run transition. */
+  getApprovalByIdSync(approvalId: string): ApprovalRequest | null {
+    if (!(this.store instanceof PersistentApprovalStore)) return null;
+    return this.store.getByIdSync(approvalId);
+  }
+
   async createApprovalRequest(input: CreateApprovalInput): Promise<ApprovalRequest> {
     const request: ApprovalRequest = {
       approvalId: randomUUID(),
